@@ -1,0 +1,50 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Build installer
+        run: npm run build
+
+      - name: Smoke test installed app
+        shell: pwsh
+        run: |
+          $installer = "dist/setup/WinArt.exe"
+          if (-not (Test-Path $installer)) { throw "Installer not found: $installer" }
+          Start-Process $installer -ArgumentList "/S" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Wintermas\Wintermas.exe"
+          if (-not (Test-Path $app)) { throw "Installed app not found: $app" }
+          $env:WINTERMAS_SMOKE_RESULT = "$PWD\smoke-result.json"
+          $proc = Start-Process $app -ArgumentList "--smoke-test" -PassThru
+          if (-not $proc.WaitForExit(60000)) { $proc.Kill(); throw "Smoke test timed out" }
+          if (Test-Path $env:WINTERMAS_SMOKE_RESULT) { Get-Content $env:WINTERMAS_SMOKE_RESULT }
+          if ($proc.ExitCode -ne 0) { throw "Smoke test failed with exit code $($proc.ExitCode)" }
+          Write-Host "Smoke test passed"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinArt
+          path: dist/setup/WinArt.exe

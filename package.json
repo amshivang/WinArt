@@ -1,0 +1,32 @@
+{
+  "name": "winart",
+  "productName": "Winter Desktop Effects",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/build-native.js && electron .",
+    "build": "node scripts/build-native.js && node scripts/package.js",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0"
+  },
+  "author": "amshivang",
+  "keywords": [
+    "windows",
+    "electron",
+    "desktop-widget",
+    "christmas",
+    "snowfall",
+    "desktop-customization",
+    "desktop-snow",
+    "desktop-rain",
+    "autumn-leaves",
+    "winter-desktop-effects"
+  ],
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "description": "Interactive seasonal desktop effects for Windows \u2014 snow, rain and autumn leaves with real accumulation physics"
+}

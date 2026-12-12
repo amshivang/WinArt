@@ -1,0 +1,4 @@
+node_modules/
+dist/
+native/desktop.exe
+smoke-result.json
