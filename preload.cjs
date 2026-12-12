@@ -24,5 +24,6 @@ contextBridge.exposeInMainWorld('wintermas', {
   hideWidget: () => ipcRenderer.invoke('widget:hide'),
   log: entry => ipcRenderer.send('diag:log', entry),
   pinWidget: pinned => ipcRenderer.send('widget:pin', pinned),
+  panelGesture: (phase, payload) => ipcRenderer.send('panel:gesture', phase, payload),
 });
 

@@ -18,6 +18,9 @@ export function createAutumn() {
   let desktopIcons=[],iconLeaves=new Map();
   let cursor={x:-10000,y:-10000};
   let sprites;
+  // Latest leaf-size setting (px, default 12 gives the original 7.5-16.5
+  // range) and the overlay's fullscreen flag for bottom piles.
+  let leafSize=12,bottomHidden=false;
 
   function spritesReady() { return sprites ??= createLeafSprites(); }
   function floorAt(x) {
@@ -28,7 +31,7 @@ export function createAutumn() {
     return {
       x:random(-20,width+20),y:y??random(-70,-10),
       vx:random(-30,30),vy:random(18,75),
-      size:random(7.5,16.5),variant:Math.floor(random(0,12)),
+      size:leafSize*random(.62,1.38),variant:Math.floor(random(0,12)),
       angle:random(-Math.PI,Math.PI),flip:random(0,Math.PI*2),
       spin:random(-2.5,2.5),phase:random(0,Math.PI*2),
       weight:random(.3,1.5),
@@ -43,6 +46,9 @@ export function createAutumn() {
     return pile;
   }
   function settle(leaf,rect,x) {
+    // Under a fullscreen app, bottom piles neither grow nor clear: leaves
+    // that would land there are dropped, existing piles are kept as-is.
+    if(bottomHidden && (rect.taskbar||rect.id==='ground')) return;
     if(rect.taskbar && !taskbars.some(t=>t.id===rect.id)) return;
     const pile=makePile(rect);
     // Replace only the oldest settled leaf if pile budget is exhausted.
@@ -184,6 +190,8 @@ export function createAutumn() {
     }
   }
   function update(dt,settings) {
+    leafSize=Number.isFinite(settings.autumnSize)
+      ? Math.max(8,Math.min(24,settings.autumnSize)) : 12;
     if(!settings.enabled||settings.weather!=='autumn'||settings.paused) return;
     const speed=Math.min(2.5,Math.max(.25,(settings.autumnSpeed??100)/100));
     const step=dt*speed;
@@ -314,10 +322,12 @@ export function createAutumn() {
       ctx.restore();
     }
     // Settled leaves are visible on the TOP edges only; obey z-order.
+    // Bottom piles are hidden while a fullscreen app covers the display.
     const ground=piles.get('ground');
-    if(ground) drawPile(ctx,ground,[...taskbars,...bottomMasks],now);
+    if(ground && !bottomHidden) drawPile(ctx,ground,[...taskbars,...bottomMasks],now);
     for(let i=rectangles.length-1;i>=0;i--) {
       const rect=rectangles[i];
+      if(bottomHidden && rect.taskbar) continue;
       const pile=piles.get(rect.id);
       if(pile) drawPile(ctx,pile,rect.taskbar ?
         [...rectangles.slice(0,i).filter(cover=>cover.taskbar),...bottomMasks] : rectangles.slice(0,i),now);
@@ -338,6 +348,7 @@ export function createAutumn() {
   }
   return {
     resize,clear,syncGeometry,onPointer,update,paint,sweep,needsSweep,clearIconLeaves,
+    setBottomHidden:value=>{bottomHidden=value===true;},
     active:()=>falling.length>0||iconLeaves.size>0||[...piles.values()].some(p=>p.items.length>0),
     fast:()=>falling.length>0,
     drawMound:(ctx,x,y,load,now)=>drawAutumnMound(ctx,spritesReady(),x,y,load,now),

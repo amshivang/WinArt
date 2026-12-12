@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { app, BrowserWindow, Menu, Tray, nativeImage, screen, ipcMain, powerMonitor, globalShortcut, shell } from 'electron';
 import { createDiagnostics } from './diagnostics.js';
-import { flyoutBounds } from './ui/flyout-bounds.js';
+import { flyoutBounds, sanitizePanelBounds, clampPanelBounds,
+  PANEL_MIN_WIDTH, PANEL_MAX_WIDTH, PANEL_MIN_HEIGHT } from './ui/flyout-bounds.js';
 import { spawn } from 'node:child_process';
 import { normalizeBottomEdgeApps } from './ui/window-exclusions.js';
 import { mkdir, readFile, writeFile, rename, stat, unlink } from 'node:fs/promises';
@@ -10,9 +11,14 @@ import { join, dirname } from 'node:path';
 import { migratePreferences, startupShortcutPath, isWintermasExecutable,
   isLegacyWintermasLoginItem } from './ui/startup-config.js';
 
-const defaults = { enabled: true, intensity: 65, wind: 15, snowSpeed: 100, snowDiameter: 5, rainSpeed: 100, autumnSpeed: 100, taskbar: true, iconsSnow: true, iconsRain: true, iconsAutumn: true, bottomEdgeExcludeApps: ['SLDWORKS.exe', 'acad.exe'], paused: false, startup: true, weather: 'snow', startupPreferenceVersion: 1, cadExclusionsVersion: 1 };
+const defaults = { enabled: true, intensity: 65, wind: 15, snowSpeed: 100, snowDiameter: 5, rainSpeed: 100, rainSize: 2, autumnSpeed: 100, autumnSize: 12, taskbar: true, iconsSnow: true, iconsRain: true, iconsAutumn: true, bottomEdgeExcludeApps: ['SLDWORKS.exe', 'acad.exe'], paused: false, startup: true, weather: 'snow', panelBounds: null, startupPreferenceVersion: 1, cadExclusionsVersion: 1 };
 const collapsed = { width: 96, height: 54 };
-const expanded = { width: 342, height: 735 };
+// Cap for content-following flyout sizing. Snow's collapsed core
+// (through the Decorations summary row; its contents open inside the
+// disclosure) fits under this cap at the mandated row sizes, and
+// Rain/Autumn shrink to their own content below it. A user-placed
+// panel keeps its remembered rectangle instead.
+const expanded = { width: 342, height: 744 };
 const appPath = app.getAppPath();
 const native = join(appPath.endsWith('.asar') ? process.resourcesPath : appPath, 'native', 'desktop.exe');
 
@@ -35,7 +41,7 @@ function send(win, channel, value) {
 
 function trayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Winter Desktop Effects', click: showPanel },
+    { label: 'Open WinArt', click: showPanel },
     { label: settings.enabled ? 'Turn Christmas mode off' : 'Turn Christmas mode on', click: () => {
       update({ enabled: !settings.enabled }).catch(error => diagnostics.write('error', 'settings', 'update failed', { message: error?.message ?? String(error) }));
     } },
@@ -82,11 +88,55 @@ function placeFlyout(requestedSize = expanded) {
   }
 }
 
+// A saved user rectangle, clamped to a display that still exists, or null
+// when the user has never moved/resized the panel (first run: tray flyout).
+function userPanelBounds() {
+  return clampPanelBounds(settings.panelBounds,
+    screen.getAllDisplays().map(display => display.workArea));
+}
+
+function placeUserPanel() {
+  const bounds = userPanelBounds();
+  if (!bounds) return false;
+  panel.setBounds(bounds);
+  return true;
+}
+
+// Drag/resize is driven by pointer gestures from the renderer (see the
+// panel:gesture IPC below) instead of -webkit-app-region / native resize
+// borders, which are flaky on frameless transparent windows. While a
+// gesture runs, panelInteracting suppresses blur-to-hide.
+let panelInteracting = false;
+let panelGesture = null;
+
+function resizedPanelBounds(start, edge, dx, dy) {
+  const area = screen.getDisplayMatching(start).workArea;
+  const maxHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(area.height * 0.95));
+  let { x, y, width, height } = start;
+  if (edge.includes('e')) width = start.width + dx;
+  if (edge.includes('w')) { width = start.width - dx; x = start.x + dx; }
+  if (edge.includes('s')) height = start.height + dy;
+  if (edge.includes('n')) { height = start.height - dy; y = start.y + dy; }
+  const clampedWidth = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, Math.round(width)));
+  const clampedHeight = Math.max(PANEL_MIN_HEIGHT, Math.min(maxHeight, Math.round(height)));
+  // Keep the edge opposite the drag fixed after clamping the size.
+  if (edge.includes('w')) x = start.x + start.width - clampedWidth;
+  if (edge.includes('n')) y = start.y + start.height - clampedHeight;
+  return { x: Math.round(x), y: Math.round(y), width: clampedWidth, height: clampedHeight };
+}
+
+function rememberPanelBounds() {
+  const bounds = sanitizePanelBounds(panel.getBounds());
+  if (!bounds) return;
+  settings.panelBounds = bounds;
+  scheduleSave({ ...settings });
+}
+
 function showPanel() {
-  placeFlyout(panel.getBounds());
+  if (!placeUserPanel()) placeFlyout(panel.getBounds());
   panel.show();
   // Recheck after Windows applies the final visible-window geometry.
-  placeFlyout(panel.getBounds());
+  if (!placeUserPanel()) placeFlyout(panel.getBounds());
   panel.focus();
 }
 
@@ -103,8 +153,8 @@ function hidePanel() {
   if (trayHintShown) return;
   trayHintShown = true;
   tray.displayBalloon({
-    title: 'Winter Desktop Effects is still running',
-    content: 'Click the Winter Desktop Effects icon near the clock to open it again.',
+    title: 'WinArt is still running',
+    content: 'Click the WinArt icon near the clock to open it again.',
     iconType: 'custom',
     noSound: true,
   });
@@ -113,6 +163,15 @@ function hidePanel() {
 }
 
 function sizeWidget(open, contentHeight) {
+  // Once the user has placed/sized the panel, content-height auto-sizing
+  // must not fight their rectangle: keep it and let content scroll inside.
+  if (sanitizePanelBounds(settings.panelBounds)) {
+    if (showWhenSized && Number.isFinite(contentHeight)) {
+      showWhenSized = false;
+      showPanel();
+    }
+    return;
+  }
   const { width, height: desiredHeight } = expanded;
   const requested = Number.isFinite(contentHeight) ? Math.max(160, Math.min(desiredHeight, Math.ceil(contentHeight))) : desiredHeight;
   placeFlyout({ width, height: requested });
@@ -195,7 +254,7 @@ async function syncLoginStartup() {
     await mkdir(dirname(shortcut), { recursive: true });
     if (!shell.writeShortcutLink(shortcut, 'create', {
       target: process.execPath, args: '--quiet', cwd: dirname(process.execPath),
-      description: 'Launch Winter Desktop Effects at Windows sign-in',
+      description: 'Launch WinArt at Windows sign-in',
     })) throw new Error('Windows could not create the Winter Desktop Effects startup shortcut.');
     if (!isWintermasExecutable(shell.readShortcutLink(shortcut).target)) {
       throw new Error('Wintermas startup shortcut verification failed.');
@@ -242,11 +301,18 @@ function flushSave() {
 async function update(patch) {
   if (!patch || typeof patch !== 'object') return settings;
   const beforeStartup = settings.startup;
-  for (const key of ['intensity', 'wind', 'snowSpeed', 'snowDiameter', 'rainSpeed', 'autumnSpeed']) {
+  const ranges = {
+    intensity: [0, 100], wind: [-100, 100],
+    snowSpeed: [25, 250], rainSpeed: [25, 250], autumnSpeed: [25, 250],
+    snowDiameter: [2, 12], rainSize: [1, 4], autumnSize: [8, 24],
+  };
+  for (const [key, [min, max]] of Object.entries(ranges)) {
     if (!Number.isFinite(patch[key])) continue;
-    const min = key === 'wind' ? -100 : key === 'snowDiameter' ? 2 : key.endsWith('Speed') ? 25 : 0;
-    const max = key === 'snowDiameter' ? 12 : key.endsWith('Speed') ? 250 : 100;
     settings[key] = Math.max(min, Math.min(max, patch[key]));
+  }
+  if ('panelBounds' in patch) {
+    const clean = sanitizePanelBounds(patch.panelBounds);
+    if (clean || patch.panelBounds === null) settings.panelBounds = clean;
   }
   for (const key of ['enabled', 'paused', 'taskbar', 'startup', 'iconsSnow', 'iconsRain', 'iconsAutumn']) {
     if (typeof patch[key] === 'boolean') settings[key] = patch[key];
@@ -472,7 +538,7 @@ async function start() {
   app.setAppUserModelId('Wintermas');
   await app.whenReady();
   const icon = nativeImage.createFromBuffer(await readFile(join(appPath, 'ui', 'icon.png')));
-  if (icon.isEmpty()) throw new Error('Winter Desktop Effects icon could not be decoded.');
+  if (icon.isEmpty()) throw new Error('WinArt icon could not be decoded.');
   const data = app.getPath('userData');
   await mkdir(data, { recursive: true });
   settingsFile = join(data, 'settings.json');
@@ -486,6 +552,7 @@ async function start() {
   }
   catch (error) { if (error.code !== 'ENOENT') console.error(error.message); }
   settings.bottomEdgeExcludeApps = normalizeBottomEdgeApps(settings.bottomEdgeExcludeApps);
+  settings.panelBounds = sanitizePanelBounds(settings.panelBounds);
   if (!weathers.includes(settings.weather)) settings.weather = defaults.weather;
   const migration = migratePreferences(settings, storedSettings);
   settings = migration.settings;
@@ -500,19 +567,27 @@ async function start() {
   await diagnostics.start({ settings, displays: screen.getAllDisplays().map(display => ({ id: display.id,
     bounds: display.bounds, scale: display.scaleFactor, hz: display.displayFrequency })) });
   const area = screen.getPrimaryDisplay().workArea;
+  const initialBounds = clampPanelBounds(settings.panelBounds,
+    screen.getAllDisplays().map(display => display.workArea)) ??
+    flyoutBounds(area, screen.getPrimaryDisplay().bounds,
+      { x: area.x + area.width - 26, y: area.y + area.height + 8 }, expanded);
   panel = new BrowserWindow({
-    ...flyoutBounds(area, screen.getPrimaryDisplay().bounds,
-      { x: area.x + area.width - 26, y: area.y + area.height + 8 }, expanded),
+    ...initialBounds,
     show: false, icon, frame: false, transparent: true, skipTaskbar: true,
-    resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    title: 'Winter Desktop Effects',
+    // Movable, but native resizing stays off: frameless/transparent native
+    // resize borders are flaky on Windows, so the panel UI provides custom
+    // edge/corner handles that move the window via IPC (panel:gesture).
+    movable: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    title: 'WinArt',
     webPreferences: { preload: join(app.getAppPath(), 'preload.cjs') },
   });
   panel.setAlwaysOnTop(true, 'screen-saver');
   panel.on('close', event => { if (!quitting) { event.preventDefault(); hidePanel(); } });
-  panel.on('blur', () => { if (!panelPinned && !process.argv.includes('--smoke-test')) hidePanel(); });
+  panel.on('blur', () => {
+    if (!panelPinned && !panelInteracting && !process.argv.includes('--smoke-test')) hidePanel();
+  });
   tray = new Tray(icon.resize({ width: 32, height: 32, quality: 'best' }));
-  tray.setToolTip('Winter Desktop Effects');
+  tray.setToolTip('WinArt');
   const rememberTrayClick = () => { lastTrayClick = screen.getCursorScreenPoint(); };
   tray.on('click', () => { rememberTrayClick(); togglePanel(); });
   tray.on('double-click', () => { rememberTrayClick(); showPanel(); });
@@ -540,6 +615,58 @@ async function start() {
   ipcMain.on('widget:pin', (event, pinned) => {
     if (event.sender === panel.webContents) panelPinned = pinned === true;
   });
+  // Pointer drag/resize gestures from the panel UI. The renderer reports
+  // screen points only; all rectangle maths lives here so the persisted
+  // bounds always come from the window itself.
+  ipcMain.on('panel:gesture', (event, phase, payload) => {
+    if (event.sender !== panel.webContents) return;
+    if (phase === 'start') {
+      if (!['drag', 'resize'].includes(payload?.kind) ||
+          !Number.isFinite(payload?.screenX) || !Number.isFinite(payload?.screenY)) return;
+      panelInteracting = true;
+      panelGesture = { kind: payload.kind, edge: String(payload.edge ?? ''),
+        startX: payload.screenX, startY: payload.screenY, startBounds: panel.getBounds() };
+      return;
+    }
+    if (phase === 'key') {
+      // Keyboard resize (arrow keys on the corner handle): one step at a
+      // time, persisted immediately like a finished pointer gesture.
+      const edge = String(payload?.edge ?? 'se');
+      const dx = Number.isFinite(payload?.dx) ? payload.dx : 0;
+      const dy = Number.isFinite(payload?.dy) ? payload.dy : 0;
+      panel.setBounds(resizedPanelBounds(panel.getBounds(), edge, dx, dy));
+      rememberPanelBounds();
+      return;
+    }
+    if (!panelGesture) return;
+    if (phase === 'move') {
+      if (!Number.isFinite(payload?.screenX) || !Number.isFinite(payload?.screenY)) return;
+      const dx = payload.screenX - panelGesture.startX;
+      const dy = payload.screenY - panelGesture.startY;
+      if (panelGesture.kind === 'drag') {
+        const { startBounds } = panelGesture;
+        // Keep the header reachable: at least 80px of width on some display
+        // and the top edge inside the combined display bounds.
+        const displays = screen.getAllDisplays().map(display => display.bounds);
+        const minX = Math.min(...displays.map(bounds => bounds.x));
+        const maxX = Math.max(...displays.map(bounds => bounds.x + bounds.width));
+        const minY = Math.min(...displays.map(bounds => bounds.y));
+        const maxY = Math.max(...displays.map(bounds => bounds.y + bounds.height));
+        panel.setBounds({ ...startBounds,
+          x: Math.round(Math.max(minX - startBounds.width + 80,
+            Math.min(maxX - 80, startBounds.x + dx))),
+          y: Math.round(Math.max(minY, Math.min(maxY - 48, startBounds.y + dy))) });
+      } else {
+        panel.setBounds(resizedPanelBounds(panelGesture.startBounds, panelGesture.edge, dx, dy));
+      }
+      return;
+    }
+    if (phase === 'end') {
+      panelGesture = null;
+      panelInteracting = false;
+      rememberPanelBounds();
+    }
+  });
   ipcMain.handle('widget:hide', event => {
     if (event.sender === panel.webContents) hidePanel();
   });
@@ -558,7 +685,9 @@ async function start() {
   });
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, () => {
     refreshOverlays();
-    if (panel?.isVisible()) placeFlyout(panel.getBounds());
+    // Re-clamp a user-placed panel onto a surviving display; a panel whose
+    // display vanished falls back to the tray flyout instead of vanishing.
+    if (panel?.isVisible() && !placeUserPanel()) placeFlyout(panel.getBounds());
   });
   powerMonitor.on('lock-screen', () => { locked = true; syncRuntime(); });
   for (const event of ['suspend', 'resume', 'on-battery', 'on-ac']) {

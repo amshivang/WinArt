@@ -13,6 +13,9 @@ export function createRain(canvas) {
   let renderer = null, triedRenderer = false;
   let width = 0, height = 0, scale = 1;
   let drops = [], splashes = [], fraction = 0, ready = false;
+  // Latest drop-size setting (px width base, default 2) and the overlay's
+  // fullscreen flag: while true, taskbar wetting is frozen, not decayed.
+  let dropSize = 2, bottomHidden = false;
   const wet = new Map();
   const iconWet = new Map();
 
@@ -33,10 +36,14 @@ export function createRain(canvas) {
 
   function spawnDrop(y) {
     const depth = Math.random() ** 1.4;
+    // Width and length scale together from the 1-4px drop-size setting
+    // (2 reproduces the original proportions).
+    const scale = dropSize / 2;
     return {
       x: random(-30, width + 30), y: y ?? random(-90, -20), depth,
       vx: 0, vy: 760 + depth * 940 + random(-40, 40),
-      length: 13 + depth * 34, width: 0.7 + depth * 1.25, alpha: 0.11 + depth * 0.42,
+      length: (13 + depth * 34) * scale, width: (0.7 + depth * 1.25) * scale,
+      alpha: 0.11 + depth * 0.42,
       foreground: Math.random() < 0.14,
     };
   }
@@ -54,13 +61,18 @@ export function createRain(canvas) {
     if (Math.random() < 0.45) splashes.push({ kind: 'ring', x, y, life: 0.26, max: 0.26, size: 2 + drop.depth * 4 });
   }
 
-  function wetten(id) {
-    const entry = wet.get(id) ?? { level: 0 };
+  function wetten(rect) {
+    // A fullscreen app covers the taskbar: no new wetting there, and the
+    // existing level is frozen (see the decay loop) instead of erased.
+    if (bottomHidden && rect.taskbar) return;
+    const entry = wet.get(rect.id) ?? { level: 0 };
     entry.level = Math.min(1, entry.level + 0.018);
-    wet.set(id, entry);
+    wet.set(rect.id, entry);
   }
 
   function update(dt, settings, rectangles, icons = []) {
+    dropSize = Number.isFinite(settings.rainSize)
+      ? Math.max(1, Math.min(4, settings.rainSize)) : 2;
     if (!settings.iconsRain) iconWet.clear();
     const visible = new Map(icons.map(icon => [icon.id, icon]));
     for (const [id, entry] of iconWet) {
@@ -108,8 +120,8 @@ export function createRain(canvas) {
             });
             splash(hit.x, hit.y, d);
           } else {
-            splash(hit.x, hit.rect.top, d);
-            wetten(hit.rect.id);
+            if (!(bottomHidden && hit.rect.taskbar)) splash(hit.x, hit.rect.top, d);
+            wetten(hit.rect);
           }
           continue;
         }
@@ -155,6 +167,9 @@ export function createRain(canvas) {
       const present = new Map(rectangles.map(rect => [rect.id, rect]));
       for (const [id, entry] of wet) {
         const rect = present.get(id);
+        // Freeze taskbar wetness under a fullscreen app so it resumes at
+        // the pre-fullscreen level rather than restarting or jumping.
+        if (bottomHidden && rect?.taskbar) continue;
         entry.level -= dt * (raining ? 0.05 : 0.12);
         if (!rect || entry.level <= 0.01) {
           wet.delete(id);
@@ -297,6 +312,7 @@ export function createRain(canvas) {
       renderer?.clear();
     },
     clearIconWet: () => iconWet.clear(),
+    setBottomHidden: value => { bottomHidden = value === true; },
     active: () => drops.length > 0 || splashes.length > 0 || wet.size > 0 || iconWet.size > 0,
     needsScene: () => splashes.length > 0 || wet.size > 0 || iconWet.size > 0 || (!renderer && drops.length > 0),
     fast: () => splashes.length > 0 || (!renderer && drops.length > 0),

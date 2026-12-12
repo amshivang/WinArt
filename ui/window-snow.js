@@ -20,6 +20,24 @@ export function isFullscreenSnowWindow(rect, width, height) {
     rect.bottom - rect.top >= height * 0.85;
 }
 
+// True fullscreen: a non-taskbar window covers the whole display INCLUDING
+// the taskbar strip. This is deliberately stricter than
+// isFullscreenSnowWindow above (which accepts a bottom edge at 85% of the
+// height): a maximized window stops at the work-area bottom, above a
+// visible taskbar, and must keep its taskbar accumulation. Only a window
+// reaching essentially every display edge hides bottom accumulation.
+export function coversFullDisplay(rect, width, height) {
+  if (!rect || rect.taskbar || !(width > 0 && height > 0)) return false;
+  const margin = Math.max(4, Math.min(12, width * 0.01, height * 0.02));
+  return rect.left <= margin && rect.top <= margin &&
+    rect.right >= width - margin && rect.bottom >= height - margin;
+}
+
+export function hasFullscreenCover(rectangles, width, height) {
+  return Array.isArray(rectangles) &&
+    rectangles.some(rect => coversFullDisplay(rect, width, height));
+}
+
 // Turn a fullscreen ridge into a light, time-spread snowfall instead of one
 // instantaneous mass release. Individual flakes use the normal snow engine,
 // so they never become oversized chunks when the window disappears.

@@ -5,7 +5,6 @@ const widget = document.querySelector('.widget');
 const title = document.querySelector('.title');
 const swatch = document.querySelector('.swatch');
 const decor = document.querySelector('.decor');
-const hint = document.querySelector('.hint');
 const taskbarLabel = document.querySelector('#taskbar-option > span');
 const weatherInputs = document.querySelectorAll('input[name=weather]');
 const controls = {
@@ -18,6 +17,9 @@ const controls = {
   'bottom-edge-exclude-apps': id('bottom-edge-exclude-apps'),
   'snow-diameter': id('snow-diameter'),
   'snow-diameter-value': id('snow-diameter-value'),
+  'snow-diameter-label': id('snow-diameter-label'),
+  'reset-values': id('reset-values'),
+  'reset-label': id('reset-label'),
   intensity: id('intensity'),
   'intensity-value': id('intensity-value'),
   wind: id('wind'),
@@ -34,9 +36,12 @@ const controls = {
   'bottom-app-controls': id('bottom-app-controls'),
   lights: id('lights'),
   'light-color': id('light-color'),
-  'hide-widget': id('hide-widget'),
   message: id('message'),
 };
+// Mode-irrelevant action sections are hidden outright (display:none via
+// the hidden attribute), never merely disabled: Rain shows no borrowed
+// snow actions, Decorations is Snow-day only. The buttons stay in the DOM
+// (hidden per mode), so the main-process smoke test still counts all 9.
 const checkedWeather = () => [...weatherInputs].find(input => input.checked)?.value;
 const weatherList = [...weatherInputs];
 function syncWeatherTabindex() {
@@ -44,7 +49,7 @@ function syncWeatherTabindex() {
   for (const input of weatherList) input.tabIndex = input === active ? 0 : -1;
 }
 syncWeatherTabindex();
-if (!swatch || !decor || !hint || !taskbarLabel)
+if (!swatch || !decor || !taskbarLabel)
   report(new Error('Panel decoration elements are missing.'));
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let transitioning = false;
@@ -58,16 +63,231 @@ function paint(key) {
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
   const pct = Math.min(100, Math.max(0,
     ((Number.isFinite(value) ? value : min) - min) / (max - min) * 100));
-  const pos = p => `calc(${p}% + ${(.5 - p / 100) * 14}px)`;
+  const pos = p => `calc(${p}% + ${(.5 - p / 100) * 16}px)`;
   const mid = min < 0 && max > 0 ? (-min / (max - min)) * 100 : 0;
   el.style.setProperty('--a', mid === 0 ? '0%' : pos(Math.min(mid, pct)));
   el.style.setProperty('--b', pos(Math.max(mid, pct)));
+}
+// Wind reads as magnitude + direction ("15 →"), never a bare percent;
+// the arrow sits at the value's right edge, where the eye lands.
+function formatWind(value) {
+  const v = Math.round(+value);
+  if (!Number.isFinite(v) || v === 0) return '0';
+  return v > 0 ? v + ' →' : -v + ' ←';
+}
+function windText(value) {
+  const v = Math.round(+value);
+  if (!Number.isFinite(v) || v === 0) return '0, no wind';
+  return v > 0 ? v + ' to the right' : -v + ' to the left';
 }
 function syncSwatch() {
   if (!swatch) return;
   const value = controls.lights.value;
   if (value.startsWith('#')) { swatch.dataset.palette = 'custom'; swatch.style.setProperty('--custom', value); }
   else swatch.dataset.palette = value;
+}
+
+/* ---- Header weather scene (the panel's one signature detail) ---- */
+// The desktop in miniature: a framed 72x32 viewport with a taskbar
+// horizon at y=26 and accumulation below it. The scene reports live
+// state — intensity scales accumulation height and particle count, size
+// scales the marks, wind slants and drifts them (sign included), speed
+// scales their fall, and accumulation disappears when the taskbar toggle
+// is off. Particles are reseeded only on a mode switch, so slider input
+// never makes the scene jump. Under reduced motion a single static frame
+// is drawn (seeded spread through the whole frame) and no loop runs.
+const sceneCanvas = id('mode-scene');
+const sceneCtx = sceneCanvas?.getContext('2d');
+const SCENE_W = 72, SCENE_H = 32;
+const SCENE_HORIZON = 26;
+const sceneRand = (a, b) => a + Math.random() * (b - a);
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+let sceneMode = 'snow';
+let sceneIntensity = 65;
+let sceneSpeed = 100;
+let sceneWind = 15;
+let sceneSize = 5;
+let sceneTaskbar = true;
+let sceneFalling = true;
+let sceneParticles = [];
+let sceneRaf = 0;
+let sceneLast = 0;
+function seedScene() {
+  sceneParticles = [];
+  if (sceneMode === 'snow') {
+    for (let i = 0; i < 16; i++)
+      sceneParticles.push({ x: sceneRand(0, SCENE_W), y: sceneRand(0, SCENE_HORIZON),
+        r: sceneRand(1.2, 2.2), a: sceneRand(.55, 1), p: sceneRand(0, 6.28), v: sceneRand(5, 11) });
+  } else if (sceneMode === 'rain') {
+    for (let i = 0; i < 16; i++)
+      sceneParticles.push({ x: sceneRand(0, SCENE_W + 8), y: sceneRand(0, SCENE_HORIZON),
+        p: sceneRand(0, 6.28), v: sceneRand(30, 52), l: sceneRand(7, 10), a: sceneRand(.65, .9) });
+  } else {
+    const cols = ['#b0714f', '#9a6248', '#c08a5e', '#8a5a44'];
+    for (let i = 0; i < 6; i++)
+      sceneParticles.push({ x: sceneRand(3, SCENE_W - 3), y: sceneRand(0, SCENE_HORIZON),
+        r: sceneRand(0, 6.28), vr: sceneRand(-1.6, 1.6), p: sceneRand(0, 6.28),
+        v: sceneRand(5, 9), c: cols[i % cols.length], a: sceneRand(.8, 1) });
+  }
+}
+function drawAccumulation() {
+  if (!sceneTaskbar || !sceneFalling || sceneIntensity <= 0) return;
+  const h = .8 + sceneIntensity * .022;
+  if (sceneMode === 'snow') {
+    sceneCtx.globalAlpha = .8;
+    sceneCtx.fillStyle = '#f2f0e9';
+    sceneCtx.beginPath();
+    sceneCtx.moveTo(0, SCENE_H);
+    sceneCtx.lineTo(0, SCENE_HORIZON + 1 - h * .4);
+    for (let x = 0; x < SCENE_W; x += 7) {
+      const peak = SCENE_HORIZON + 1 - h * (((x / 7) | 0) % 2 ? .2 : 1.15);
+      sceneCtx.quadraticCurveTo(x + 3.5, peak, Math.min(SCENE_W, x + 7), SCENE_HORIZON + 1 - h * .45);
+    }
+    sceneCtx.lineTo(SCENE_W, SCENE_H);
+    sceneCtx.closePath();
+    sceneCtx.fill();
+  } else if (sceneMode === 'rain') {
+    sceneCtx.globalAlpha = .55;
+    sceneCtx.fillStyle = '#a5b9be';
+    sceneCtx.beginPath();
+    sceneCtx.ellipse(SCENE_W / 2, SCENE_HORIZON + 2.8, 21, .9 + h * .25, 0, 0, 6.2832);
+    sceneCtx.fill();
+    // One ripple ring on the puddle so it reads as water, not a smudge.
+    sceneCtx.globalAlpha = .5;
+    sceneCtx.strokeStyle = '#B8CDC2';
+    sceneCtx.lineWidth = 1;
+    sceneCtx.beginPath();
+    sceneCtx.ellipse(SCENE_W / 2, SCENE_HORIZON + 2.8, 6, 1.2, 0, 0, 6.2832);
+    sceneCtx.stroke();
+  } else {
+    const cols = ['#9a6248', '#b0714f', '#8a5a44'];
+    const bumps = [[16, SCENE_HORIZON + 3.5, 1], [36, SCENE_HORIZON + 3, 1.7], [56, SCENE_HORIZON + 3.5, 1.2]];
+    bumps.forEach(([x, y, m], i) => {
+      sceneCtx.globalAlpha = .7;
+      sceneCtx.fillStyle = cols[i % cols.length];
+      sceneCtx.beginPath();
+      sceneCtx.ellipse(x, y, 8, (1.1 + h * .25) * m, 0, 0, 6.2832);
+      sceneCtx.fill();
+    });
+  }
+  sceneCtx.globalAlpha = 1;
+}
+function drawSceneFrame(now) {
+  if (!sceneCtx) return;
+  const dt = Math.min(.05, sceneLast ? (now - sceneLast) / 1000 : 0);
+  sceneLast = now;
+  const speedF = sceneSpeed / 100;
+  const windF = clampNum(sceneWind / 100, -1, 1);
+  const t = now / 1000;
+  sceneCtx.clearRect(0, 0, SCENE_W, SCENE_H);
+  drawAccumulation();
+  // Horizon / taskbar line, always drawn so the viewport reads as a place.
+  sceneCtx.globalAlpha = 1;
+  sceneCtx.fillStyle = 'rgba(255, 255, 255, .28)';
+  sceneCtx.fillRect(0, SCENE_HORIZON, SCENE_W, 1);
+  if (!sceneFalling || sceneIntensity <= 0) return;
+  const solo = sceneMode === 'snow' ? clampNum(Math.sqrt(sceneSize / 5), .63, 1.55) :
+    sceneMode === 'rain' ? clampNum(Math.sqrt(sceneSize / 2), .7, 1.41) :
+    clampNum(Math.sqrt(sceneSize / 12), .8, 1.41);
+  const visible = Math.max(3, Math.ceil(sceneParticles.length *
+    (.3 + .7 * sceneIntensity / 100)));
+  let drawn = 0;
+  for (const p of sceneParticles) {
+    if (drawn >= visible) break;
+    drawn++;
+    if (sceneMode === 'snow') {
+      p.y += p.v * speedF * dt;
+      p.x += (Math.sin(t * 1.3 + p.p) * 3 + windF * p.v * .35) * dt;
+      if (p.y > SCENE_HORIZON + 1) { p.y = -2; p.x = sceneRand(0, SCENE_W); }
+      if (p.x > SCENE_W + 2) p.x = -2;
+      if (p.x < -2) p.x = SCENE_W + 2;
+      sceneCtx.globalAlpha = p.a;
+      sceneCtx.fillStyle = '#f2f0e9';
+      sceneCtx.beginPath();
+      sceneCtx.arc(p.x, p.y, p.r * solo, 0, 6.2832);
+      sceneCtx.fill();
+    } else if (sceneMode === 'rain') {
+      p.y += p.v * speedF * dt;
+      p.x += windF * p.v * .45 * speedF * dt;
+      if (p.y > SCENE_HORIZON + 2) { p.y = -4; p.x = sceneRand(0, SCENE_W + 8); }
+      if (p.x < -6) p.x = SCENE_W + 4;
+      if (p.x > SCENE_W + 6) p.x = -4;
+      const len = p.l * solo;
+      sceneCtx.globalAlpha = p.a;
+      sceneCtx.strokeStyle = '#B8CDC2';
+      sceneCtx.lineWidth = 1.5;
+      sceneCtx.beginPath();
+      sceneCtx.moveTo(p.x - windF * len * .45, p.y - len);
+      sceneCtx.lineTo(p.x, p.y);
+      sceneCtx.stroke();
+    } else {
+      p.y += p.v * speedF * dt;
+      p.x += (Math.sin(t * .9 + p.p) * 5 + windF * p.v * .5) * dt;
+      p.r += p.vr * dt;
+      if (p.y > SCENE_HORIZON + 1) { p.y = -3; p.x = sceneRand(3, SCENE_W - 3); }
+      if (p.x > SCENE_W + 3) p.x = -3;
+      if (p.x < -3) p.x = SCENE_W + 3;
+      const rx = 3.4 * solo, ry = 2 * solo;
+      sceneCtx.globalAlpha = p.a;
+      sceneCtx.fillStyle = p.c;
+      sceneCtx.save();
+      sceneCtx.translate(p.x, p.y);
+      sceneCtx.rotate(p.r);
+      sceneCtx.beginPath();
+      sceneCtx.ellipse(0, 0, rx, ry, 0, 0, 6.2832);
+      sceneCtx.fill();
+      sceneCtx.strokeStyle = 'rgba(60, 35, 22, .8)';
+      sceneCtx.lineWidth = 1;
+      sceneCtx.beginPath();
+      sceneCtx.moveTo(-rx * .4, 0);
+      sceneCtx.lineTo(-rx - 1.5 * solo, 0);
+      sceneCtx.stroke();
+      sceneCtx.restore();
+    }
+  }
+  sceneCtx.globalAlpha = 1;
+}
+function sceneTick(now) {
+  drawSceneFrame(now);
+  if (!motion.matches) sceneRaf = requestAnimationFrame(sceneTick);
+}
+function startScene() {
+  seedScene();
+  cancelAnimationFrame(sceneRaf);
+  sceneLast = 0;
+  if (motion.matches) drawSceneFrame(0);
+  else sceneRaf = requestAnimationFrame(sceneTick);
+}
+function updateScene(mode, intensity, speed, wind, size, taskbar, falling) {
+  if (!sceneCtx) return;
+  const num = (v, fallback) => Number.isFinite(+v) ? +v : fallback;
+  sceneIntensity = num(intensity, 65);
+  sceneSpeed = num(speed, 100);
+  sceneWind = num(wind, 15);
+  sceneSize = num(size, 5);
+  sceneTaskbar = taskbar !== false;
+  sceneFalling = falling !== false;
+  if (sceneCanvas) {
+    const noun = mode === 'rain' ? 'Rain falling' :
+      mode === 'autumn' ? 'Leaves falling' : 'Snow falling';
+    sceneCanvas.setAttribute('aria-label', noun + (sceneFalling ? '' : ', paused') +
+      (sceneTaskbar ? ', taskbar covered' : ', taskbar clear'));
+  }
+  if (mode !== sceneMode) { sceneMode = mode; startScene(); }
+  else if (motion.matches) drawSceneFrame(0);
+}
+if (sceneCanvas && sceneCtx) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  sceneCanvas.width = SCENE_W * dpr;
+  sceneCanvas.height = SCENE_H * dpr;
+  sceneCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  motion.addEventListener?.('change', () => {
+    cancelAnimationFrame(sceneRaf);
+    sceneLast = 0;
+    if (motion.matches) drawSceneFrame(0);
+    else sceneRaf = requestAnimationFrame(sceneTick);
+  });
+  startScene();
 }
 
 async function animateMenu(open, collapsed) {
@@ -81,8 +301,8 @@ async function animateMenu(open, collapsed) {
   const options = { duration, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'both' }; // --ease-out token
   const frames = (closed, expanded) => open ? [closed, expanded] : [expanded, closed];
   const animations = [
-    widget.animate(frames({ clipPath: `inset(0 ${inset}px ${bottom}px round 12px)` },
-      { clipPath: 'inset(0 round 12px)' }), options), // --radius-panel token
+    widget.animate(frames({ clipPath: `inset(0 ${inset}px ${bottom}px round 8px)` },
+      { clipPath: 'inset(0 round 8px)' }), options), // --radius-panel token
     toggle.animate(frames({ transform: `translate(${offset}px, -8px)` }, { transform: 'none' }), options),
     title.animate(frames({ opacity: 0 }, { opacity: 1 }), options),
     menu.animate(frames({ opacity: 0, transform: 'translateY(-14px)' },
@@ -94,6 +314,25 @@ async function animateMenu(open, collapsed) {
 }
 
 let collapsed;
+let lastAppliedWeather = null;
+// Full panel height for the current content: header offset + the
+// menu's true content height. There is no footer bar (#message is an
+// overlay pill that takes no space), so nothing below <main> needs
+// counting. scrollHeight cannot be used: it floors at the current
+// client height, so a shorter mode (Rain) would never shrink the
+// flyout below the window's present size. Instead, measure the last
+// visible child's unscrolled bottom inside <main> (+ its 6px bottom
+// padding, + 6px of widget margins/borders outside menu.offsetTop).
+function panelContentHeight() {
+  const menuTop = menu.getBoundingClientRect().top;
+  let bottom = 0;
+  for (const child of menu.children) {
+    if (child.hidden) continue;
+    const rect = child.getBoundingClientRect();
+    if (rect.height) bottom = Math.max(bottom, rect.bottom - menuTop + menu.scrollTop);
+  }
+  return menu.offsetTop + bottom + 12;
+}
 
 async function setOpen(open) {
   if (transitioning || open === !menu.hidden) return;
@@ -110,11 +349,9 @@ async function setOpen(open) {
       menu.hidden = true;
     }
     document.body.classList.toggle('open', open);
-    toggle.setAttribute('aria-expanded', String(open));
-    toggle.setAttribute('aria-label', open ? 'Close settings' : 'Open settings');
     if (open) {
       menu.inert = false;
-      const resize = wintermas.widget(true, menu.offsetTop + menu.scrollHeight + 6);
+      const resize = wintermas.widget(true, panelContentHeight());
       await Promise.all([resize, animateMenu(true, collapsed)]);
     } else await wintermas.widget(false);
   } catch (error) { report(error); }
@@ -124,6 +361,15 @@ function report(error) {
   console.error(error);
   if (controls.message) controls.message.textContent = 'Something went wrong. Try again.';
 }
+// One size slider row reused across modes (existing snow-diameter ids kept).
+// Each mode maps to its own persisted setting; range and label follow the mode.
+const SIZE_BY_WEATHER = {
+  snow: { key: 'snowDiameter', label: 'Flake size', min: 2, max: 12, step: 1, fallback: 5 },
+  rain: { key: 'rainSize', label: 'Drop size', min: 1, max: 4, step: 0.5, fallback: 2 },
+  autumn: { key: 'autumnSize', label: 'Leaf size', min: 8, max: 24, step: 1, fallback: 12 },
+};
+const SPEED_KEY_BY_WEATHER = { snow: 'snowSpeed', rain: 'rainSpeed', autumn: 'autumnSpeed' };
+
 function applySettings(settings) {
   const weather = ['snow', 'rain', 'autumn'].includes(settings.weather)
     ? settings.weather : 'snow';
@@ -132,8 +378,8 @@ function applySettings(settings) {
   const speed = weather === 'rain' ? settings.rainSpeed :
     weather === 'autumn' ? settings.autumnSpeed : settings.snowSpeed;
   document.body.classList.toggle('enabled', settings.enabled);
-  document.body.classList.toggle('theme-rain', weather === 'rain');
-  document.body.classList.toggle('theme-autumn', weather === 'autumn');
+  // One panel identity for every weather mode: no theme classes, no
+  // per-mode colours. Only labels, values and mode-specific sections differ.
   controls.enabled.checked = settings.enabled;
   controls.startup.checked = settings.startup === true;
   controls.options.disabled = !settings.enabled;
@@ -142,43 +388,57 @@ function applySettings(settings) {
   controls['icon-weather'].checked = settings[iconKey] === true;
   if (document.activeElement !== controls['bottom-edge-exclude-apps'])
     controls['bottom-edge-exclude-apps'].value = (settings.bottomEdgeExcludeApps ?? []).join('\n');
-  controls['snow-diameter'].value = Number.isFinite(+settings.snowDiameter) ? settings.snowDiameter : 5;
-  controls['snow-diameter-value'].textContent = controls['snow-diameter'].value + ' px';
+  const sizeConfig = SIZE_BY_WEATHER[weather];
+  const sizeControl = controls['snow-diameter'];
+  sizeControl.min = sizeConfig.min;
+  sizeControl.max = sizeConfig.max;
+  sizeControl.step = sizeConfig.step;
+  sizeControl.value = Number.isFinite(+settings[sizeConfig.key]) ?
+    settings[sizeConfig.key] : sizeConfig.fallback;
+  controls['snow-diameter-label'].textContent = sizeConfig.label;
+  controls['snow-diameter-value'].textContent = sizeControl.value + 'px';
   paint('snow-diameter');
   for (const key of ['intensity', 'wind']) {
     // Fall back to the main-process defaults (65 / 15) on a missing key so the
     // output never renders "undefined %" and paint() always sees a number.
     const value = Number.isFinite(+settings[key]) ? +settings[key] : (key === 'intensity' ? 65 : 15);
     controls[key].value = value;
-    controls[key + '-value'].textContent = controls[key].value + ' %';
+    controls[key + '-value'].textContent = key === 'wind'
+      ? formatWind(value) : controls[key].value + '%';
+    if (key === 'wind') controls.wind.setAttribute('aria-valuetext', windText(value));
     paint(key);
   }
   const speedValue = Number.isFinite(+speed) ? +speed : 100;
   controls.speed.value = speedValue;
-  controls['speed-value'].textContent = controls.speed.value + ' %';
+  controls['speed-value'].textContent = controls.speed.value + '%';
   paint('speed');
   for (const input of weatherInputs)
     input.checked = input.value === weather;
   syncWeatherTabindex();
+  // The mode is named once per section; shared rows drop it.
   controls['fall-label'].textContent = weather === 'rain' ? 'Rainfall' :
-    weather === 'autumn' ? 'Falling leaves' : 'Snowfall';
-  controls['speed-label'].textContent = weather === 'rain' ? 'Rain speed' :
-    weather === 'autumn' ? 'Leaf speed' : 'Snow speed';
-  controls['snow-actions'].hidden = weather !== 'snow';
-  controls['autumn-actions'].hidden = weather !== 'autumn';
-  if (decor) decor.hidden = weather === 'autumn';
-  controls['taskbar-option'].hidden = weather === 'rain';
-  controls['snow-diameter-option'].hidden = weather !== 'snow';
-  controls['icon-weather-label'].textContent = weather === 'rain' ?
-    'Rain on desktop icons' : weather === 'autumn' ?
-    'Leaves on desktop icons' : 'Snow on desktop icons';
-  if (taskbarLabel) taskbarLabel.textContent =
-    weather === 'autumn' ? 'Leaves on the taskbar' : 'Snow on the taskbar';
-  if (hint) {
-    hint.textContent = weather === 'autumn'
-      ? 'Move the pointer through leaves to swirl them. Swipe over a pile to toss it up.'
-      : 'Click and drag across a snowbank to roll a snowball.';
-    hint.hidden = weather === 'rain';
+    weather === 'autumn' ? 'Falling leaves' : 'Falling snow';
+  controls['speed-label'].textContent = 'Speed';
+  // Mode-irrelevant sections are hidden outright, never just disabled:
+  // Snow day + Decorations in Snow only, Autumn day in Autumn only, and
+  // nothing borrowed in Rain (its engine supports no actions). Shared
+  // controls keep their row positions in every mode, so a switch only
+  // changes the actions block below Exclude apps.
+  if (controls['snow-actions']) controls['snow-actions'].hidden = weather !== 'snow';
+  if (controls['autumn-actions']) controls['autumn-actions'].hidden = weather !== 'autumn';
+  if (decor) decor.hidden = weather !== 'snow';
+  // The size row is always shown: it is the same slider in every mode.
+  controls['icon-weather-label'].textContent = 'On desktop icons';
+  if (taskbarLabel) taskbarLabel.textContent = 'On the taskbar';
+  if (controls['reset-label'])
+    controls['reset-label'].textContent = 'Reset ' + weather + ' settings';
+  updateScene(weather, settings.intensity, speedValue, settings.wind,
+    sizeControl.value, settings.taskbar, !settings.paused);
+  // The flyout height follows content per mode (shared rows stay put):
+  // re-ask main for the new height only when the mode actually changed.
+  if (weather !== lastAppliedWeather) {
+    lastAppliedWeather = weather;
+    if (!menu.hidden) void wintermas.widget?.(true, panelContentHeight());
   }
   // Re-derive the palette swatch from the (possibly custom) select value so a
   // programmatic reload can never leave it stale against #lights.
@@ -215,7 +475,8 @@ async function hideFlyout() {
   } catch (error) { report(error); }
   finally { transitioning = false; }
 }
-controls['hide-widget'].addEventListener('click', () => { void hideFlyout(); });
+// No Close button: the flyout hides on blur (main.js), on Escape
+// (keydown below), and on a click of the header glyph (toggle).
 toggle.addEventListener('click', () => {
   if (menu.hidden) void setOpen(true);
   else void hideFlyout();
@@ -224,7 +485,6 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (menu.hidden || transitioning) return;
     event.preventDefault();
-    toggle.focus({ preventScroll: true });
     void hideFlyout();
     return;
   }
@@ -244,14 +504,18 @@ document.addEventListener('keydown', event => {
 });
 controls.enabled.addEventListener('change', () => update({ enabled: controls.enabled.checked }));
 controls.startup.addEventListener('change', () => update({ startup: controls.startup.checked }));
-controls.snow.addEventListener('change', () => update({ paused: !controls.snow.checked }));
-controls.taskbar.addEventListener('change', () => update({ taskbar: controls.taskbar.checked }));
+controls.snow.addEventListener('change', () => { refreshSceneFromControls(); update({ paused: !controls.snow.checked }); });
+controls.taskbar.addEventListener('change', () => { refreshSceneFromControls(); update({ taskbar: controls.taskbar.checked }); });
 controls['bottom-edge-exclude-apps'].addEventListener('change', () => {
   update({ bottomEdgeExcludeApps: controls['bottom-edge-exclude-apps'].value
     .split(/[\\r\\n,;]+/).map(name => name.trim()).filter(Boolean) });
 });
 controls['bottom-app-controls'].addEventListener('toggle', () => {
-  if (!menu.hidden) callIpc(() => wintermas.widget(true, menu.offsetTop + menu.scrollHeight + 6));
+  if (!menu.hidden) callIpc(() => wintermas.widget(true, panelContentHeight()));
+});
+// Decorations disclosure likewise resizes the flyout to its content.
+decor?.addEventListener('toggle', () => {
+  if (!menu.hidden) callIpc(() => wintermas.widget(true, panelContentHeight()));
 });
 controls['icon-weather'].addEventListener('change', () => {
   const weather = checkedWeather() ?? 'snow';
@@ -259,24 +523,65 @@ controls['icon-weather'].addEventListener('change', () => {
     weather === 'autumn' ? 'iconsAutumn' : 'iconsSnow';
   update({ [key]: controls['icon-weather'].checked });
 });
+// The miniature reacts to slider input immediately; the settings
+// broadcast afterwards only confirms the same values.
+function refreshSceneFromControls() {
+  updateScene(checkedWeather() ?? 'snow', controls.intensity.value, controls.speed.value,
+    controls.wind.value, controls['snow-diameter'].value,
+    controls.taskbar.checked, controls.snow.checked);
+}
 for (const key of ['intensity', 'wind']) {
-  controls[key].addEventListener('input', () => { controls[key + '-value'].textContent = controls[key].value + ' %'; paint(key); });
+  controls[key].addEventListener('input', () => {
+    controls[key + '-value'].textContent = key === 'wind'
+      ? formatWind(controls.wind.value) : controls[key].value + '%';
+    if (key === 'wind') controls.wind.setAttribute('aria-valuetext', windText(controls.wind.value));
+    paint(key);
+    refreshSceneFromControls();
+  });
   controls[key].addEventListener('change', () => update({ [key]: Number(controls[key].value) }));
 }
 controls['snow-diameter'].addEventListener('input', () => {
-  controls['snow-diameter-value'].textContent = controls['snow-diameter'].value + ' px';
+  controls['snow-diameter-value'].textContent = controls['snow-diameter'].value + 'px';
   paint('snow-diameter');
+  refreshSceneFromControls();
 });
-controls['snow-diameter'].addEventListener('change', () =>
-  update({ snowDiameter: Number(controls['snow-diameter'].value) }));
+controls['snow-diameter'].addEventListener('change', () => {
+  const weather = checkedWeather() ?? 'snow';
+  update({ [SIZE_BY_WEATHER[weather].key]: Number(controls['snow-diameter'].value) });
+});
 controls.speed.addEventListener('input', () => {
-  controls['speed-value'].textContent = controls.speed.value + ' %';
+  controls['speed-value'].textContent = controls.speed.value + '%';
   paint('speed');
+  refreshSceneFromControls();
 });
 controls.speed.addEventListener('change', () => {
-  const weather = checkedWeather();
-  update({ [weather === 'rain' ? 'rainSpeed' : weather === 'autumn' ?
-    'autumnSpeed' : 'snowSpeed']: Number(controls.speed.value) });
+  const weather = checkedWeather() ?? 'snow';
+  update({ [SPEED_KEY_BY_WEATHER[weather]]: Number(controls.speed.value) });
+});
+// Reset scope: the shared intensity and wind, plus the CURRENT mode's speed
+// and size only. Other modes' speed/size are deliberately preserved, so
+// resetting while in Snow does not wipe a tuned Rain setup (least surprise).
+// This single row is the only settings reset, last in the actions stack.
+let resetFeedbackTimer;
+controls['reset-values'].addEventListener('click', async () => {
+  const weather = checkedWeather() ?? 'snow';
+  const button = controls['reset-values'];
+  const label = controls['reset-label'];
+  await update({
+    intensity: 65,
+    wind: 15,
+    [SPEED_KEY_BY_WEATHER[weather]]: 100,
+    [SIZE_BY_WEATHER[weather].key]: SIZE_BY_WEATHER[weather].fallback,
+  });
+  // The settings broadcast repaints every slider and label; this transient
+  // text-only label is the only extra feedback.
+  if (label) label.textContent = 'Reset';
+  button.classList.add('is-reset');
+  clearTimeout(resetFeedbackTimer);
+  resetFeedbackTimer = setTimeout(() => {
+    if (label) label.textContent = 'Reset ' + (checkedWeather() ?? 'snow') + ' settings';
+    button.classList.remove('is-reset');
+  }, 1200);
 });
 for (const button of document.querySelectorAll('[data-action]')) {
   button.addEventListener('click', async () => {
@@ -305,6 +610,53 @@ callIpc(() => wintermas.onSettings(applySettings));
 callIpc(() => wintermas.settings().then(applySettings));
 for (const input of weatherInputs) {
   input.addEventListener('change', () => { if (input.checked) update({ weather: input.value }); });
+}
+
+/* ---- Movable / resizable panel ---- */
+// Pointer drag on the header (same approach as the resize handles): main
+// owns the rectangle maths via panel:gesture, and blur-to-hide is suspended
+// while a gesture runs. Interactive controls never start a drag.
+let panelGesture = null;
+function gestureSend(phase, payload) {
+  try { wintermas.panelGesture?.(phase, payload); } catch { /* preload older than panel */ }
+}
+function startPanelGesture(kind, edge, event) {
+  if (event.button !== 0 || panelGesture) return;
+  if (event.target.closest('button, input, select, textarea, summary')) return;
+  panelGesture = { id: event.pointerId };
+  try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
+  gestureSend('start', { kind, edge, screenX: event.screenX, screenY: event.screenY });
+  event.preventDefault();
+}
+document.querySelector('header')?.addEventListener('pointerdown', event =>
+  startPanelGesture('drag', '', event));
+for (const handle of document.querySelectorAll('.resize-handle')) {
+  handle.addEventListener('pointerdown', event =>
+    startPanelGesture('resize', handle.dataset.edge ?? '', event));
+  if (handle.dataset.edge === 'se') {
+    handle.addEventListener('keydown', event => {
+      const step = event.shiftKey ? 10 : 1;
+      const delta = {
+        ArrowRight: [step, 0], ArrowUp: [0, -step],
+        ArrowLeft: [-step, 0], ArrowDown: [0, step],
+      }[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      gestureSend('key', { edge: 'se', dx: delta[0], dy: delta[1] });
+    });
+  }
+}
+addEventListener('pointermove', event => {
+  if (panelGesture && event.pointerId === panelGesture.id)
+    gestureSend('move', { screenX: event.screenX, screenY: event.screenY });
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, event => {
+    if (panelGesture && event.pointerId === panelGesture.id) {
+      panelGesture = null;
+      gestureSend('end', {});
+    }
+  });
 }
 
 /* ---- v0.2: flyout above the tray icon (always expanded, closes when it loses focus) ---- */

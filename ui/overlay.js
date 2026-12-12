@@ -13,7 +13,8 @@ import { createPerfMonitor } from './perf-monitor.js';
 import { clipPrecipitation } from './precipitation-mask.js';
 import { shedOnWindowMotion, naturalSnowHeights, keepBallAboveTaskbar, canStackBall, needsAutoPlough, sweepSnowProfile, bladeTouchesBall } from './snow-behavior.js';
 import { santaStops, bladeCrosses, isOnBottomSurface } from './santa-visit.js';
-import { shouldReleaseWindowSnow, isFullscreenSnowWindow, planFullscreenSnowfall } from './window-snow.js';
+import { shouldReleaseWindowSnow, isFullscreenSnowWindow, planFullscreenSnowfall,
+  hasFullscreenCover } from './window-snow.js';
 import { shakeSnowOffWindow } from './window-powder.js';
 import { titlebarWindowAt, draggedEnough, hideMovingWindowSnow } from './window-drag.js';
 import { ploughBaselineForFloor, santaCenterForFloor, safeBottomFloor } from './taskbar-actors.js';
@@ -61,6 +62,32 @@ const pendingFullscreenSnow = [];
 const celebratedSnowmen = new WeakSet();
 const santaPendingSnowmen = new Set();
 let nextSantaVisitAt = 0;
+// True-fullscreen bottom state (debounced in desktop()): while set, bottom
+// accumulation is neither painted nor grown, and resumes afterwards from
+// the frozen profiles. Falling precipitation is unaffected.
+let fullscreenBottom = false;
+let fullscreenRaw = false;
+let fullscreenPending = null, fullscreenPendingSince = 0;
+
+function evaluateFullscreen(now) {
+  if (fullscreenRaw === fullscreenBottom) {
+    fullscreenPending = null;
+  } else if (fullscreenPending !== fullscreenRaw) {
+    fullscreenPending = fullscreenRaw;
+    fullscreenPendingSince = now;
+  } else if (now - fullscreenPendingSince >= 250) {
+    setFullscreenBottom(fullscreenRaw);
+    fullscreenPending = null;
+  }
+}
+
+function setFullscreenBottom(value) {
+  if (fullscreenBottom === value) return;
+  fullscreenBottom = value;
+  rain.setBottomHidden?.(value);
+  autumn.setBottomHidden?.(value);
+  sceneDirty = true;
+}
 
 // ---- v0.2: smooth pacing, dirty redraws, rain weather, diagnostics ----
 const rain = createRain(document.querySelector('#rain'));
@@ -280,6 +307,11 @@ function desktop(frame) {
   }
   rectangles = frame.rectangles;
   taskbars = rectangles.filter(rect => rect.taskbar);
+  // Detect a window covering the full display including the taskbar strip.
+  // Require the state to hold for ~250ms so a window flashing through
+  // fullscreen geometry cannot flicker the bottom accumulation.
+  fullscreenRaw = hasFullscreenCover(rectangles, width, height);
+  evaluateFullscreen(now);
   bottomMasks = bottomExclusionMasks(rectangles,settings.bottomEdgeExcludeApps,height);
   // Desktop shortcuts have their own tiny silhouette-following snowbanks.
   // Their bounds exclude text labels; when moved or removed they release
@@ -412,6 +444,9 @@ function addPile(hit, amount = 1) {
   const { x } = hit;
   const rect = hit.rect.id === 'ground' ? bottomTaskbarAt(taskbars, x, height) ?? hit.rect : hit.rect;
   if (rect.taskbar && (!settings.taskbar || settings.paused)) return;
+  // No deposit growth at the bottom under a fullscreen app; the existing
+  // profile is kept untouched so it resumes where it left off.
+  if (fullscreenBottom && (rect.taskbar || rect.id === 'ground')) return;
   // Excluded programs (SolidWorks, CAD editors, etc.) must not accumulate
   // hidden snow at the bottom while their window is open.
   if ((rect.taskbar || rect.id === 'ground') &&
@@ -837,9 +872,10 @@ function paintPiles(now) {
   // The taskbar ridge is ON TOP of the taskbar, not inside window content.
   // Do not allow normal app frames to erase this lower snowbank. Only an
   // explicitly excluded app (if visibly exposed at the bottom) may mask it.
-  paintProfile(ground, [...taskbars, ...bottomMasks], now);
+  if (!fullscreenBottom) paintProfile(ground, [...taskbars, ...bottomMasks], now);
   // Do not paint stale piles for windows omitted by the native tracker.
   rectangles.forEach((rect, z) => {
+    if (fullscreenBottom && rect.taskbar) return;
     const pile = piles.get(rect.id);
     if (!pile || hideMovingWindowSnow(rect.id, movingWindowDrag,
         movingWindowHoldUntil, now)) return;
@@ -901,7 +937,7 @@ function updateAutumnPlough(dt) {
       plough.load + picked * 17 - (picked ? 0 : dt * 7)));
     if (plough.x < -150) plough = undefined;
   } else if (settings.enabled && !settings.paused && settings.taskbar &&
-      performance.now() >= nextAutoPloughCheck) {
+      !fullscreenBottom && performance.now() >= nextAutoPloughCheck) {
     nextAutoPloughCheck = performance.now() + 1700;
     if (performance.now() - lastPloughAt > 30_000 && autumn.needsSweep()) {
       startPlough();
@@ -1036,7 +1072,7 @@ function updateSnowProps(dt, byId) {
       plough = undefined;
     }
   } else if (settings.weather !== 'rain' && settings.enabled && !settings.paused &&
-      settings.taskbar && performance.now() >= nextAutoPloughCheck) {
+      settings.taskbar && !fullscreenBottom && performance.now() >= nextAutoPloughCheck) {
     nextAutoPloughCheck = performance.now() + 1600;
     if (performance.now() - lastPloughAt > 32_000 &&
         needsAutoPlough(piles.values(), ground)) {
@@ -1252,7 +1288,7 @@ function paintSnowProps(now) {
 }
 
 function paintBottomPlough(now) {
-  if (plough) {
+  if (plough && !fullscreenBottom) {
     const x = Math.max(0, Math.min(width - 1, plough.x));
     // Draw the mound baseline at the taskbar edge. The old -4 offset left
     // a dark strip between the accumulated snow and the ground.
@@ -1306,6 +1342,9 @@ function paintSnowFallback() {
 function frame(timestamp) {
   // Vsync timestamps can sit slightly before a timer-driven frame; never let time run backwards.
   const now = Math.max(typeof timestamp === 'number' ? timestamp : performance.now(), previous ?? -Infinity);
+  // Also settle the fullscreen debounce here: geometry samples may pause
+  // once the fullscreen window stops changing.
+  evaluateFullscreen(now);
   const interval = 1000 / 60;
   if (settings.paused && !autumn.active() && !particles.length && !accents.length && !balls.length && !gifts.length &&
       !placement && !plough && !garlands.length && !trees.length && !piles.size &&

@@ -3,83 +3,107 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
-  <title>Winter Desktop Effects</title>
+  <title>WinArt</title>
   <link rel="stylesheet" href="panel.css">
 </head>
 <body>
   <div class="widget">
     <header>
-      <button id="toggle" aria-label="Open settings" aria-expanded="false" aria-controls="menu">
+      <div id="toggle" aria-hidden="true">
         <img src="icon.png" alt="" aria-hidden="true" draggable="false">
-      </button>
-      <div class="title"><h1>Winter Desktop Effects</h1><small>Snow, rain &amp; autumn for your desktop</small></div>
-      <div class="handle" aria-hidden="true"><svg viewBox="0 0 12 16" width="12" height="16" aria-hidden="true" fill="currentColor"><circle cx="3.5" cy="4" r="1.2"/><circle cx="8.5" cy="4" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12" r="1.2"/><circle cx="8.5" cy="12" r="1.2"/></svg></div>
+      </div>
+      <div class="title"><h1>WinArt</h1></div>
+      <span class="scene-frame"><canvas id="mode-scene" width="72" height="32" role="img" aria-label="Snow falling, taskbar covered"></canvas></span>
     </header>
     <main id="menu" hidden>
       <section class="group primary" aria-label="General">
-        <label class="switch master"><span>Effects<small>Show snow, rain or falling leaves</small></span><input id="enabled" type="checkbox"></label>
-        <label class="switch secondary"><span>Launch with Windows<small>Start automatically when you sign in</small></span><input id="startup" type="checkbox"></label>
+        <label class="switch master"><span>Desktop effects</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="enabled" type="checkbox"></span></label>
+        <label class="switch secondary"><span>Launch with Windows</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="startup" type="checkbox"></span></label>
       </section>
       <fieldset id="options" disabled>
         <section class="controls" aria-label="Weather settings">
           <h2>Weather</h2>
           <div class="weather" role="radiogroup" aria-label="Weather">
-            <label class="weather-option"><input type="radio" name="weather" value="snow"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v13M2.4 4.75l11.2 6.5M2.4 11.25l11.2-6.5M6.3 2.5 8 4.1l1.7-1.6M6.3 13.5 8 11.9l1.7 1.6"/></svg>Snow</label>
-            <label class="weather-option"><input type="radio" name="weather" value="rain"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 10.2a2.9 2.9 0 0 1 .2-5.8 3.9 3.9 0 0 1 7.5 1.3 2.3 2.3 0 0 1-.5 4.5z"/><path d="M5.6 12.4l-.7 1.8M8.4 12.4l-.7 1.8M11.2 12.4l-.7 1.8"/></svg>Rain</label>
-            <label class="weather-option"><input type="radio" name="weather" value="autumn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5c-2.3 2-6.2 3.2-5.7 7.3.4 3 3 4.3 5.6 3.5 4.3-1.7 6-6.9.1-10.8ZM8 14l.3-9" /></svg>Autumn</label>
+            <label class="weather-option"><input type="radio" name="weather" value="snow">Snow</label>
+            <label class="weather-option"><input type="radio" name="weather" value="rain">Rain</label>
+            <label class="weather-option"><input type="radio" name="weather" value="autumn">Autumn</label>
           </div>
-          <label class="switch"><span id="fall-label">Snowfall</span><input id="snow" type="checkbox"></label>
+          <label class="switch" id="fall-option"><span id="fall-label">Falling snow</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="snow" type="checkbox"></span></label>
           <label class="slider" for="intensity"><span><span id="intensity-label">Intensity</span> <output id="intensity-value"></output></span><input id="intensity" type="range" min="0" max="100" aria-labelledby="intensity-label"></label>
-          <label id="snow-diameter-option" class="slider" for="snow-diameter"><span><span id="snow-diameter-label">Snow diameter</span> <output id="snow-diameter-value">5 px</output></span><input id="snow-diameter" type="range" min="2" max="12" step="1" value="5" aria-labelledby="snow-diameter-label"></label>
-          <label class="slider" for="speed"><span><span id="speed-label">Snow speed</span> <output id="speed-value"></output></span><input id="speed" type="range" min="25" max="250" step="5" aria-labelledby="speed-label"></label>
+          <!-- One size row for every mode (id kept for compatibility): the
+               label, range and value change with the selected weather. -->
+          <label id="snow-diameter-option" class="slider" for="snow-diameter"><span><span id="snow-diameter-label">Flake size</span> <output id="snow-diameter-value">5px</output></span><input id="snow-diameter" type="range" min="2" max="12" step="1" value="5" aria-labelledby="snow-diameter-label"></label>
+          <label class="slider" for="speed"><span><span id="speed-label">Speed</span> <output id="speed-value"></output></span><input id="speed" type="range" min="25" max="250" step="5" aria-labelledby="speed-label"></label>
           <label class="slider" for="wind"><span><span id="wind-label">Wind</span> <output id="wind-value"></output></span><input id="wind" type="range" min="-100" max="100" aria-labelledby="wind-label"></label>
-          <label id="taskbar-option" class="switch secondary"><span>Snow on the taskbar</span><input id="taskbar" type="checkbox"></label>
-          <label id="icon-weather-option" class="switch secondary"><span id="icon-weather-label">Snow on desktop icons</span><input id="icon-weather" type="checkbox"></label>
+          <label id="taskbar-option" class="switch secondary"><span>On the taskbar</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="taskbar" type="checkbox"></span></label>
+          <label id="icon-weather-option" class="switch secondary"><span id="icon-weather-label">On desktop icons</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="icon-weather" type="checkbox"></span></label>
         </section>
         <details class="app-exclusions group" id="bottom-app-controls">
-          <summary>Hide bottom effects in some apps</summary>
+          <summary>Exclude apps</summary>
           <label for="bottom-edge-exclude-apps">Executable names, one per line</label>
           <textarea id="bottom-edge-exclude-apps" rows="3" spellcheck="false" aria-describedby="bottom-edge-hint"
-            placeholder="SLDWORKS.exe&#10;acad.exe"></textarea>
-          <p id="bottom-edge-hint">While one of these apps is open, snow, leaves and decorations stay hidden at the bottom.</p>
+            placeholder="notepad.exe"></textarea>
+          <p id="bottom-edge-hint">Effects hide behind these apps while they're open.</p>
         </details>
-        <section id="snow-actions" class="group" aria-label="Snow actions">
+        <section id="snow-actions" class="group" aria-label="Snow activities">
           <h2>Snow day</h2>
           <div class="actions">
-            <button data-action="clear"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5.5h8.5L14 9v3H2z"/><circle cx="5" cy="12.5" r="1.3"/><circle cx="11" cy="12.5" r="1.3"/></svg><span>Snowplow</span></button>
-            <button data-action="santa"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.6 4.9 4.9 1.6-4.9 1.6L8 14.5l-1.6-4.9L1.5 8l4.9-1.6z"/></svg><span>Send Santa</span></button>
-            <button data-action="snowball"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M5 6.2a3.6 3.6 0 0 1 2-1.7"/></svg><span>Make snowball</span></button>
-            <button data-action="reset"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3M13.2 2.4v3h-3"/></svg><span>Reset snow</span></button>
+            <button data-action="clear"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5 8 8"/><path d="M8 8 13.5 3.5"/><path d="M11.6 2.6l2.8 1.8"/></svg><span>Plow the snow</span></button>
+            <button data-action="santa"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.5c0 3.5 2.8 5.5 6 5.5h3"/><path d="M11.5 12c1.3-.2 2-1.3 2-3"/><path d="M2 14h12"/><path d="M5 12v2M10.5 12v2"/></svg><span>Send Santa</span></button>
+            <button data-action="snowball"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9" r="5"/><path d="M5.6 7.6a3.2 3.2 0 0 1 2-1.9"/></svg><span>Make a snowball</span></button>
+            <!-- Snow's overlay-reset stays in the DOM (hidden) so the
+                 9-button smoke count holds; Snow's visible fourth row is
+                 the shared "Reset snow settings" below. Clearing piles
+                 remains Plow the snow's job. -->
+            <button data-action="reset" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5 7.2 8"/><path d="M4.5 8h7l1 5.5h-9z"/><path d="M6.2 10.2v1.8M8 10.2v1.8M9.8 10.2v1.8"/></svg><span>Clear snow</span></button>
           </div>
         </section>
-        <section id="autumn-actions" class="group" aria-label="Autumn activities" hidden>
+        <section id="autumn-actions" class="group" aria-label="Autumn activities">
           <h2>Autumn day</h2>
           <div class="actions">
-            <button data-action="clear"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5.5h8.5L14 9v3H2z"/><circle cx="5" cy="12.5" r="1.3"/><circle cx="11" cy="12.5" r="1.3"/></svg><span>Leaf sweeper</span></button>
-            <button data-action="reset"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3M13.2 2.4v3h-3"/></svg><span>Clear leaves</span></button>
+            <button data-action="clear"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5 7.2 8"/><path d="M4.5 8h7l1 5.5h-9z"/><path d="M6.2 10.2v1.8M8 10.2v1.8M9.8 10.2v1.8"/></svg><span>Sweep leaves</span></button>
+            <button data-action="reset"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12.5C4 7.5 7 4.5 12 4.5c0 5-3 8-8 8z"/><path d="M4 12.5c2-3 4.5-5.5 7-7"/></svg><span>Clear leaves</span></button>
           </div>
         </section>
-        <section class="group decor" aria-label="Decorations">
-          <h2>Decorations</h2>
+        <div class="actions reset-actions">
+          <button id="reset-values" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.8 2.4v3h-3"/></svg><span id="reset-label">Reset snow settings</span></button>
+        </div>
+        <!-- Decorations is a labelled disclosure (like Exclude apps): its
+             summary row sits in the first screen directly under Reset, so
+             the group is discoverable without scrolling; the palette and
+             actions live inside. Snow-only (hidden per mode in panel.js). -->
+        <details id="decorations" class="group decor">
+          <summary>Decorations</summary>
           <div class="palette">
             <label for="lights">Lights</label>
             <div class="select"><i class="swatch" data-palette="classic" aria-hidden="true"></i>
-              <select id="lights"><option value="classic">Classic colors</option><option value="warm">Warm white</option><option value="ice">Ice blue</option><option value="holly">Red and green</option></select></div>
+              <select id="lights"><option value="classic">Classic</option><option value="warm">Warm white</option><option value="ice">Ice blue</option><option value="holly">Red and green</option></select></div>
+            <label class="custom-label" for="light-color">Custom</label>
             <input id="light-color" type="color" value="#ffb85c" aria-label="Custom light color">
           </div>
           <div class="actions">
-            <button data-action="garland"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5c2.5 7 10.500 7 13 0"/><circle cx="4.800" cy="8.600" r="1.100"/><circle cx="8" cy="10" r="1.100"/><circle cx="11.200" cy="8.600" r="1.100"/></svg><span>Hang garland</span></button>
-            <button data-action="tree"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.500l3.200 4.300H9.400l2.800 3.700H3.800l2.800-3.700H4.800zM8 9.500v4"/></svg><span>Place tree</span></button>
-            <button data-action="decor-reset"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Clear decorations</span></button>
+            <button data-action="garland"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5c3 3.8 8 3.8 11 0"/><circle cx="5" cy="6.8" r="1.1"/><circle cx="8" cy="7.6" r="1.1"/><circle cx="11" cy="6.8" r="1.1"/></svg><span>Hang garland</span></button>
+            <button data-action="tree"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 6.5 5.5 3h5z"/><path d="M8 10 4.8 6h6.4z"/><path d="M8 10v3M5.5 13.5h5"/></svg><span>Place tree</span></button>
+            <button data-action="decor-reset"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/></svg><span>Clear decorations</span></button>
           </div>
-        </section>
-        <p class="hint">Click and drag across a snowbank to roll a snowball.</p>
+        </details>
       </fieldset>
-      <footer class="flyout-footer">
-        <button id="hide-widget" type="button" aria-label="Close panel"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.500 6l4.500 4.500L12.500 6"/></svg>Close</button>
-        <p id="message" role="status" aria-live="polite" aria-atomic="true"></p>
-      </footer>
     </main>
+    <!-- Status line only: an overlay pill shown while #message has text
+         (panel.js report()). There is no footer bar; the flyout closes on
+         blur/Esc (see main.js / panel.js). -->
+    <p id="message" role="status" aria-live="polite" aria-atomic="true"></p>
+    <!-- Custom resize handles: native borders are unreliable on a frameless
+         transparent window, so edges/corners are driven by pointer IPC.
+         The south-east handle is keyboard-focusable (arrow keys resize). -->
+    <div class="resize-handle" data-edge="n" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="s" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="e" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="w" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="ne" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="nw" aria-hidden="true"></div>
+    <div class="resize-handle" data-edge="se" tabindex="0" role="separator" aria-label="Resize panel" aria-orientation="vertical"></div>
+    <div class="resize-handle" data-edge="sw" aria-hidden="true"></div>
   </div>
   <script type="module" src="panel.js"></script>
 </body>
