@@ -1,7 +1,7 @@
 {
   "name": "winart",
-  "productName": "Winter Desktop Effects",
-  "version": "1.0.1",
+  "productName": "WinArt",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "main.js",
@@ -25,8 +25,8 @@
     "desktop-snow",
     "desktop-rain",
     "autumn-leaves",
-    "winter-desktop-effects"
+    "winart"
   ],
-  "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Interactive seasonal desktop effects for Windows \u2014 snow, rain and autumn leaves with real accumulation physics"
+  "license": "MIT",
+  "description": "Interactive seasonal desktop effects for Windows — snow, rain, autumn leaves, fireflies, sakura petals and shooting stars with real accumulation physics"
 }

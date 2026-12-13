@@ -26,14 +26,28 @@ export function migratePreferences(settings, stored = null) {
 }
 
 export function startupShortcutPath(appData) {
+  return join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'WinArt.lnk');
+}
+
+// Pre-rename shortcut name. syncLoginStartup removes it only when it points
+// at this app's executable, so an unrelated shortcut is never touched.
+export function legacyStartupShortcutPath(appData) {
   return join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Wintermas.lnk');
 }
 
-export function isWintermasExecutable(target) {
-  return typeof target === 'string' && win32.basename(target).toLowerCase() === 'wintermas.exe';
+export function isWinArtExecutable(target) {
+  if (typeof target !== 'string') return false;
+  const base = win32.basename(target).toLowerCase();
+  // Both names count as owned: WinArt.exe is current, Wintermas.exe is the
+  // pre-rename executable this shortcut may still legitimately point at.
+  return base === 'winart.exe' || base === 'wintermas.exe';
 }
 
+// Backwards-compatible alias for the pre-rename name.
+export const isWintermasExecutable = isWinArtExecutable;
+
 export function isLegacyWintermasLoginItem(item) {
-  return item?.name?.toLowerCase() === 'wintermas' &&
-    item.scope === 'user' && isWintermasExecutable(item.path);
+  const name = item?.name?.toLowerCase();
+  return (name === 'wintermas' || name === 'winart') &&
+    item.scope === 'user' && isWinArtExecutable(item.path);
 }

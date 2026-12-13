@@ -20,6 +20,14 @@
         <label class="switch master"><span>Desktop effects</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="enabled" type="checkbox"></span></label>
         <label class="switch secondary"><span>Launch with Windows</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="startup" type="checkbox"></span></label>
       </section>
+      <!-- Shortcuts to the groups below the fold: each expands its
+           disclosure and scrolls it into view (panel.js). -->
+      <nav class="v11-nav" aria-label="More settings">
+        <button type="button" data-goto="styles-section">Styles</button>
+        <button type="button" data-goto="wallpaper-section">Wallpaper</button>
+        <button type="button" data-goto="folder-section">Folder</button>
+        <button type="button" data-goto="ambient-section">Ambient sound</button>
+      </nav>
       <fieldset id="options" disabled>
         <section class="controls" aria-label="Weather settings">
           <h2>Weather</h2>
@@ -27,6 +35,9 @@
             <label class="weather-option"><input type="radio" name="weather" value="snow">Snow</label>
             <label class="weather-option"><input type="radio" name="weather" value="rain">Rain</label>
             <label class="weather-option"><input type="radio" name="weather" value="autumn">Autumn</label>
+            <label class="weather-option"><input type="radio" name="weather" value="fireflies">Fireflies</label>
+            <label class="weather-option"><input type="radio" name="weather" value="sakura">Sakura</label>
+            <label class="weather-option"><input type="radio" name="weather" value="starfall">Starfall</label>
           </div>
           <label class="switch" id="fall-option"><span id="fall-label">Falling snow</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="snow" type="checkbox"></span></label>
           <label class="slider" for="intensity"><span><span id="intensity-label">Intensity</span> <output id="intensity-value"></output></span><input id="intensity" type="range" min="0" max="100" aria-labelledby="intensity-label"></label>
@@ -53,8 +64,8 @@
             <button data-action="snowball"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="9" r="5"/><path d="M5.6 7.6a3.2 3.2 0 0 1 2-1.9"/></svg><span>Make a snowball</span></button>
             <!-- Snow's overlay-reset stays in the DOM (hidden) so the
                  9-button smoke count holds; Snow's visible fourth row is
-                 the shared "Reset snow settings" below. Clearing piles
-                 remains Plow the snow's job. -->
+                 the shared "Reset snow settings" below, which also
+                 dispatches this same reset action (see panel.js). -->
             <button data-action="reset" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2.5 7.2 8"/><path d="M4.5 8h7l1 5.5h-9z"/><path d="M6.2 10.2v1.8M8 10.2v1.8M9.8 10.2v1.8"/></svg><span>Clear snow</span></button>
           </div>
         </section>
@@ -88,7 +99,74 @@
           </div>
         </details>
       </fieldset>
+      <!-- v1.1 sections live outside #options on purpose: applying a
+           wallpaper, theming a folder, or listening should keep
+           working while desktop effects are switched off. Every button
+           here uses an id, so the overlay-action smoke count of 9
+           existing buttons is unchanged. -->
+      <!-- Collapsible disclosures: the summary rows are the discoverable
+           affordance for content below the fold; Wallpaper starts open.
+           panel.js resizes the flyout when one opens/closes. -->
+      <details class="v11-section" id="styles-section" aria-label="Desktop styles">
+        <summary>Desktop styles</summary>
+        <div class="actions" id="style-presets"></div>
+      </details>
+      <details class="v11-section" id="wallpaper-section" aria-label="Wallpaper" open>
+        <summary>Wallpaper</summary>
+        <div class="wallpaper-gallery" id="wallpaper-gallery" role="radiogroup" aria-label="Wallpaper scene">
+          <label class="wallpaper-option"><input type="radio" name="wallpaper-scene" value="snowy-village" checked><canvas data-wallpaper-thumb="snowy-village" width="288" height="162" role="img" aria-label="Snowy village preview"></canvas><span>Snowy village</span></label>
+          <label class="wallpaper-option"><input type="radio" name="wallpaper-scene" value="pine-forest"><canvas data-wallpaper-thumb="pine-forest" width="288" height="162" role="img" aria-label="Pine forest preview"></canvas><span>Pine forest</span></label>
+          <label class="wallpaper-option"><input type="radio" name="wallpaper-scene" value="frozen-lake"><canvas data-wallpaper-thumb="frozen-lake" width="288" height="162" role="img" aria-label="Frozen lake preview"></canvas><span>Frozen lake</span></label>
+          <label class="wallpaper-option"><input type="radio" name="wallpaper-scene" value="autumn-hills"><canvas data-wallpaper-thumb="autumn-hills" width="288" height="162" role="img" aria-label="Autumn hills preview"></canvas><span>Autumn hills</span></label>
+        </div>
+        <div class="v11-field">
+          <label for="wallpaper-tod">Time of day</label>
+          <select id="wallpaper-tod" aria-label="Wallpaper time of day">
+            <option value="dawn">Dawn</option>
+            <option value="morning">Morning</option>
+            <option value="midday">Midday</option>
+            <option value="sunset">Sunset</option>
+            <option value="night">Night</option>
+          </select>
+        </div>
+        <label class="switch secondary"><span>Change with time of day</span><span class="switch-control"><span class="switch-state" aria-hidden="true"></span><input id="wallpaper-auto" type="checkbox"></span></label>
+        <div class="v11-row">
+          <button id="wallpaper-apply" type="button" class="v11-btn">Apply wallpaper</button>
+          <button id="screensaver-start" type="button" class="v11-btn">Start screensaver</button>
+        </div>
+        <p class="v11-status" id="wallpaper-status" aria-live="polite"></p>
+      </details>
+      <details class="v11-section" id="folder-section" aria-label="Folder icon">
+        <summary>Folder icon</summary>
+        <div class="folder-themes" id="folder-themes" role="radiogroup" aria-label="Folder theme">
+          <label class="folder-option"><input type="radio" name="folder-theme" value="pine" checked><canvas data-folder-thumb="pine" width="96" height="96" role="img" aria-label="Pine folder preview"></canvas><span>Pine</span></label>
+          <label class="folder-option"><input type="radio" name="folder-theme" value="brass"><canvas data-folder-thumb="brass" width="96" height="96" role="img" aria-label="Brass folder preview"></canvas><span>Brass</span></label>
+          <label class="folder-option"><input type="radio" name="folder-theme" value="snow"><canvas data-folder-thumb="snow" width="96" height="96" role="img" aria-label="Snow folder preview"></canvas><span>Snow</span></label>
+          <label class="folder-option"><input type="radio" name="folder-theme" value="autumn"><canvas data-folder-thumb="autumn" width="96" height="96" role="img" aria-label="Autumn folder preview"></canvas><span>Autumn</span></label>
+          <label class="folder-option"><input type="radio" name="folder-theme" value="dawn"><canvas data-folder-thumb="dawn" width="96" height="96" role="img" aria-label="Dawn folder preview"></canvas><span>Dawn</span></label>
+          <label class="folder-option"><input type="radio" name="folder-theme" value="lake"><canvas data-folder-thumb="lake" width="96" height="96" role="img" aria-label="Lake folder preview"></canvas><span>Lake</span></label>
+        </div>
+        <p class="v11-status">Folder: <span id="folder-path">No folder chosen</span></p>
+        <div class="v11-row">
+          <button id="folder-choose" type="button" class="v11-btn">Choose folder…</button>
+          <button id="folder-apply" type="button" class="v11-btn">Apply icon</button>
+          <button id="folder-restore" type="button" class="v11-btn">Restore icon</button>
+        </div>
+        <p class="v11-status" id="folder-status" aria-live="polite"></p>
+      </details>
+      <details class="v11-section" id="ambient-section" aria-label="Ambient sound">
+        <summary>Ambient sound</summary>
+        <div class="weather v11-tabs" role="radiogroup" aria-label="Ambient sound">
+          <label class="weather-option"><input type="radio" name="ambient" value="off" checked>Off</label>
+          <label class="weather-option"><input type="radio" name="ambient" value="wind">Wind</label>
+          <label class="weather-option"><input type="radio" name="ambient" value="rain">Rain</label>
+        </div>
+        <p class="v11-status">Wind and rain are synthesized live — no audio files.</p>
+      </details>
     </main>
+    <!-- Scroll affordance: shown while content remains below the fold
+         (panel.js toggles it from the menu's scroll position). -->
+    <button id="scroll-hint" type="button" aria-label="More settings below">More below ↓</button>
     <!-- Status line only: an overlay pill shown while #message has text
          (panel.js report()). There is no footer bar; the flyout closes on
          blur/Esc (see main.js / panel.js). -->

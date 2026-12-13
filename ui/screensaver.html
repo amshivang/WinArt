@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+  <title>WinArt screensaver</title>
+  <link rel="stylesheet" href="screensaver.css">
+</head>
+<body>
+  <canvas id="saver-canvas" aria-hidden="true"></canvas>
+  <div class="saver-clock-wrap">
+    <div id="saver-clock" aria-hidden="true"></div>
+    <div id="saver-date" aria-hidden="true"></div>
+    <!-- The hint lives INSIDE the clock's scrim band: fixed at the very
+         bottom of the screen it sat over bright midday snow scenes and
+         washed out. Inside the wrap it shares the darkened band. -->
+    <p class="saver-hint">Move the mouse or press any key to exit</p>
+  </div>
+  <script type="module" src="screensaver.js"></script>
+</body>
+</html>

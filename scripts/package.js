@@ -12,7 +12,8 @@ await build({
   targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
   publish: 'never',
   config: {
-    appId: 'Wintermas',
+    appId: 'com.amshivang.winart',
+    productName: 'WinArt',
     directories: { output },
     electronDist: resolve('node_modules/electron/dist'),
     electronLanguages: ['en-US'],
@@ -24,9 +25,11 @@ await build({
     // Signing requires a legitimate Authenticode certificate and cannot be
     // replaced by changing an icon or by suppressing antivirus alerts.
     // Keep the installed executable identity for existing shortcuts and upgrade detection.
-    win: { icon: 'ui/icon.png', signExecutable: false, executableName: 'Wintermas' },
+    win: { icon: 'ui/icon.png', signExecutable: false, executableName: 'WinArt' },
     nsis: {
       artifactName: 'WinArt.exe',
+      shortcutName: 'WinArt',
+      uninstallDisplayName: 'WinArt',
       oneClick: false,
       perMachine: false,
       allowToChangeInstallationDirectory: true,

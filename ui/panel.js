@@ -1,3 +1,8 @@
+import { initWallpaperPanel } from './wallpaper.js';
+import { STYLE_PRESETS, presetSettingsPatch, withManualPresetClear } from './styles-presets.js';
+import { initFolderThemesPanel } from './folder-themes.js';
+import { createAmbientController, isValidAmbientMode } from './ambient.js';
+
 const id = name => document.getElementById(name);
 const toggle = id('toggle');
 const menu = id('menu');
@@ -14,6 +19,7 @@ const controls = {
   snow: id('snow'),
   taskbar: id('taskbar'),
   'icon-weather': id('icon-weather'),
+  'icon-weather-option': id('icon-weather-option'),
   'bottom-edge-exclude-apps': id('bottom-edge-exclude-apps'),
   'snow-diameter': id('snow-diameter'),
   'snow-diameter-value': id('snow-diameter-value'),
@@ -53,6 +59,13 @@ if (!swatch || !decor || !taskbarLabel)
   report(new Error('Panel decoration elements are missing.'));
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let transitioning = false;
+// v1.1 controllers (initialised below, before the first settings pull).
+let currentV11Settings = {};
+let wallpaperPanel = null;
+let folderPanel = null;
+const ambient = createAmbientController();
+
+const WEATHERS = ['snow', 'rain', 'autumn', 'fireflies', 'sakura', 'starfall'];
 
 function paint(key) {
   const el = controls[key];
@@ -110,10 +123,16 @@ let sceneSize = 5;
 let sceneTaskbar = true;
 let sceneFalling = true;
 let sceneParticles = [];
+let sceneMeteor = null;
 let sceneRaf = 0;
 let sceneLast = 0;
+function seedSceneMeteor() {
+  sceneMeteor = { x: sceneRand(20, SCENE_W - 4), y: sceneRand(1, 7),
+    vx: -sceneRand(26, 38), vy: sceneRand(14, 20), age: 0, life: sceneRand(1.4, 2.2) };
+}
 function seedScene() {
   sceneParticles = [];
+  sceneMeteor = null;
   if (sceneMode === 'snow') {
     for (let i = 0; i < 16; i++)
       sceneParticles.push({ x: sceneRand(0, SCENE_W), y: sceneRand(0, SCENE_HORIZON),
@@ -122,6 +141,22 @@ function seedScene() {
     for (let i = 0; i < 16; i++)
       sceneParticles.push({ x: sceneRand(0, SCENE_W + 8), y: sceneRand(0, SCENE_HORIZON),
         p: sceneRand(0, 6.28), v: sceneRand(30, 52), l: sceneRand(7, 10), a: sceneRand(.65, .9) });
+  } else if (sceneMode === 'fireflies') {
+    for (let i = 0; i < 12; i++)
+      sceneParticles.push({ x: sceneRand(2, SCENE_W - 2), y: sceneRand(2, SCENE_HORIZON - 2),
+        vx: sceneRand(-4, 4), vy: sceneRand(-3, 3), p: sceneRand(0, 6.28),
+        pr: sceneRand(.7, 1.8), a: sceneRand(.6, 1) });
+  } else if (sceneMode === 'sakura') {
+    const cols = ['#f9d3e0', '#f6bfd2', '#fce9ef'];
+    for (let i = 0; i < 7; i++)
+      sceneParticles.push({ x: sceneRand(3, SCENE_W - 3), y: sceneRand(0, SCENE_HORIZON),
+        r: sceneRand(0, 6.28), vr: sceneRand(-1.8, 1.8), p: sceneRand(0, 6.28),
+        v: sceneRand(6, 10), c: cols[i % cols.length], a: sceneRand(.8, 1) });
+  } else if (sceneMode === 'starfall') {
+    for (let i = 0; i < 16; i++)
+      sceneParticles.push({ x: sceneRand(0, SCENE_W), y: sceneRand(0, SCENE_HORIZON),
+        r: sceneRand(.7, 1.5), p: sceneRand(0, 6.28), pr: sceneRand(.6, 2), a: sceneRand(.5, 1) });
+    seedSceneMeteor();
   } else {
     const cols = ['#b0714f', '#9a6248', '#c08a5e', '#8a5a44'];
     for (let i = 0; i < 6; i++)
@@ -131,6 +166,8 @@ function seedScene() {
   }
 }
 function drawAccumulation() {
+  // Fireflies, sakura petals and shooting stars never accumulate.
+  if (['fireflies', 'sakura', 'starfall'].includes(sceneMode)) return;
   if (!sceneTaskbar || !sceneFalling || sceneIntensity <= 0) return;
   const h = .8 + sceneIntensity * .022;
   if (sceneMode === 'snow') {
@@ -188,6 +225,8 @@ function drawSceneFrame(now) {
   if (!sceneFalling || sceneIntensity <= 0) return;
   const solo = sceneMode === 'snow' ? clampNum(Math.sqrt(sceneSize / 5), .63, 1.55) :
     sceneMode === 'rain' ? clampNum(Math.sqrt(sceneSize / 2), .7, 1.41) :
+    sceneMode === 'fireflies' ? clampNum(Math.sqrt(sceneSize / 4), .7, 1.5) :
+    sceneMode === 'starfall' ? clampNum(Math.sqrt(sceneSize / 2), .7, 1.41) :
     clampNum(Math.sqrt(sceneSize / 12), .8, 1.41);
   const visible = Math.max(3, Math.ceil(sceneParticles.length *
     (.3 + .7 * sceneIntensity / 100)));
@@ -220,6 +259,49 @@ function drawSceneFrame(now) {
       sceneCtx.moveTo(p.x - windF * len * .45, p.y - len);
       sceneCtx.lineTo(p.x, p.y);
       sceneCtx.stroke();
+    } else if (sceneMode === 'fireflies') {
+      p.x += (p.vx * speedF + Math.sin(t * p.pr + p.p) * 3 + windF * 4 * speedF) * dt;
+      p.y += (p.vy * speedF + Math.cos(t * p.pr * .8 + p.p) * 2) * dt;
+      if (p.x > SCENE_W + 2) p.x = -2;
+      if (p.x < -2) p.x = SCENE_W + 2;
+      if (p.y > SCENE_HORIZON + 2) p.y = 1;
+      if (p.y < -2) p.y = SCENE_HORIZON - 1;
+      const pulse = .5 + .5 * Math.sin(t * p.pr * Math.PI + p.p);
+      const glow = p.a * (.3 + .7 * pulse * pulse);
+      sceneCtx.globalAlpha = glow * .35;
+      sceneCtx.fillStyle = '#ffbe50';
+      sceneCtx.beginPath();
+      sceneCtx.arc(p.x, p.y, 3.4 * solo * (0.8 + glow * .4), 0, 6.2832);
+      sceneCtx.fill();
+      sceneCtx.globalAlpha = glow;
+      sceneCtx.fillStyle = '#fff6d8';
+      sceneCtx.beginPath();
+      sceneCtx.arc(p.x, p.y, 1.3 * solo, 0, 6.2832);
+      sceneCtx.fill();
+    } else if (sceneMode === 'sakura') {
+      p.y += p.v * speedF * dt;
+      p.x += (Math.sin(t * 1.1 + p.p) * 6 + windF * p.v * .8) * dt;
+      p.r += p.vr * dt;
+      if (p.y > SCENE_HORIZON + 1) { p.y = -3; p.x = sceneRand(3, SCENE_W - 3); }
+      if (p.x > SCENE_W + 3) p.x = -3;
+      if (p.x < -3) p.x = SCENE_W + 3;
+      const rx = 2.6 * solo, ry = 1.8 * solo;
+      sceneCtx.globalAlpha = p.a;
+      sceneCtx.fillStyle = p.c;
+      sceneCtx.save();
+      sceneCtx.translate(p.x, p.y);
+      sceneCtx.rotate(p.r);
+      sceneCtx.beginPath();
+      sceneCtx.ellipse(0, 0, rx, ry, 0, 0, 6.2832);
+      sceneCtx.fill();
+      sceneCtx.restore();
+    } else if (sceneMode === 'starfall') {
+      const tw = .35 + .65 * (.5 + .5 * Math.sin(t * p.pr * Math.PI + p.p));
+      sceneCtx.globalAlpha = p.a * tw;
+      sceneCtx.fillStyle = '#f4f6ff';
+      sceneCtx.beginPath();
+      sceneCtx.arc(p.x, p.y, p.r * solo * (0.7 + tw * .5), 0, 6.2832);
+      sceneCtx.fill();
     } else {
       p.y += p.v * speedF * dt;
       p.x += (Math.sin(t * .9 + p.p) * 5 + windF * p.v * .5) * dt;
@@ -245,6 +327,30 @@ function drawSceneFrame(now) {
       sceneCtx.restore();
     }
   }
+  if (sceneMode === 'starfall' && sceneMeteor) {
+    const m = sceneMeteor;
+    m.age += dt * speedF;
+    m.x += (m.vx + windF * 14) * speedF * dt;
+    m.y += m.vy * speedF * dt;
+    if (m.age >= m.life || m.x < -20 || m.y > SCENE_HORIZON + 4) seedSceneMeteor();
+    else {
+      const fade = m.age / m.life < .15 ? (m.age / m.life) / .15 :
+        m.age / m.life > .8 ? Math.max(0, (1 - m.age / m.life) / .2) : 1;
+      const tail = 15 * solo;
+      const grad = sceneCtx.createLinearGradient(m.x, m.y, m.x - m.vx / Math.hypot(m.vx, m.vy) * tail,
+        m.y - m.vy / Math.hypot(m.vx, m.vy) * tail);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${.95 * fade})`);
+      grad.addColorStop(1, 'rgba(160, 190, 255, 0)');
+      sceneCtx.globalAlpha = 1;
+      sceneCtx.strokeStyle = grad;
+      sceneCtx.lineWidth = Math.max(1, 1.4 * solo);
+      sceneCtx.lineCap = 'round';
+      sceneCtx.beginPath();
+      sceneCtx.moveTo(m.x, m.y);
+      sceneCtx.lineTo(m.x - m.vx / Math.hypot(m.vx, m.vy) * tail, m.y - m.vy / Math.hypot(m.vx, m.vy) * tail);
+      sceneCtx.stroke();
+    }
+  }
   sceneCtx.globalAlpha = 1;
 }
 function sceneTick(now) {
@@ -268,10 +374,12 @@ function updateScene(mode, intensity, speed, wind, size, taskbar, falling) {
   sceneTaskbar = taskbar !== false;
   sceneFalling = falling !== false;
   if (sceneCanvas) {
-    const noun = mode === 'rain' ? 'Rain falling' :
-      mode === 'autumn' ? 'Leaves falling' : 'Snow falling';
+    const nouns = { rain: 'Rain falling', autumn: 'Leaves falling', fireflies: 'Fireflies drifting',
+      sakura: 'Petals falling', starfall: 'Shooting stars' };
+    const noun = nouns[mode] ?? 'Snow falling';
+    const accumulates = ['snow', 'rain', 'autumn'].includes(mode);
     sceneCanvas.setAttribute('aria-label', noun + (sceneFalling ? '' : ', paused') +
-      (sceneTaskbar ? ', taskbar covered' : ', taskbar clear'));
+      (accumulates ? (sceneTaskbar ? ', taskbar covered' : ', taskbar clear') : ''));
   }
   if (mode !== sceneMode) { sceneMode = mode; startScene(); }
   else if (motion.matches) drawSceneFrame(0);
@@ -353,6 +461,7 @@ async function setOpen(open) {
       menu.inert = false;
       const resize = wintermas.widget(true, panelContentHeight());
       await Promise.all([resize, animateMenu(true, collapsed)]);
+      requestAnimationFrame(updateScrollHint);
     } else await wintermas.widget(false);
   } catch (error) { report(error); }
   finally { transitioning = false; }
@@ -367,16 +476,23 @@ const SIZE_BY_WEATHER = {
   snow: { key: 'snowDiameter', label: 'Flake size', min: 2, max: 12, step: 1, fallback: 5 },
   rain: { key: 'rainSize', label: 'Drop size', min: 1, max: 4, step: 0.5, fallback: 2 },
   autumn: { key: 'autumnSize', label: 'Leaf size', min: 8, max: 24, step: 1, fallback: 12 },
+  fireflies: { key: 'firefliesSize', label: 'Glow size', min: 2, max: 9, step: 1, fallback: 4 },
+  sakura: { key: 'sakuraSize', label: 'Petal size', min: 8, max: 24, step: 1, fallback: 12 },
+  starfall: { key: 'starfallSize', label: 'Star size', min: 1, max: 4, step: 0.5, fallback: 2 },
 };
-const SPEED_KEY_BY_WEATHER = { snow: 'snowSpeed', rain: 'rainSpeed', autumn: 'autumnSpeed' };
+const SPEED_KEY_BY_WEATHER = {
+  snow: 'snowSpeed', rain: 'rainSpeed', autumn: 'autumnSpeed',
+  fireflies: 'firefliesSpeed', sakura: 'sakuraSpeed', starfall: 'starfallSpeed',
+};
+// Modes whose particles never settle: the taskbar/icon accumulation
+// toggles are hidden outright there (never shown disabled).
+const ACCUMULATING_WEATHERS = ['snow', 'rain', 'autumn'];
 
 function applySettings(settings) {
-  const weather = ['snow', 'rain', 'autumn'].includes(settings.weather)
-    ? settings.weather : 'snow';
+  const weather = WEATHERS.includes(settings.weather) ? settings.weather : 'snow';
   const iconKey = weather === 'rain' ? 'iconsRain' :
     weather === 'autumn' ? 'iconsAutumn' : 'iconsSnow';
-  const speed = weather === 'rain' ? settings.rainSpeed :
-    weather === 'autumn' ? settings.autumnSpeed : settings.snowSpeed;
+  const speed = settings[SPEED_KEY_BY_WEATHER[weather]];
   document.body.classList.toggle('enabled', settings.enabled);
   // One panel identity for every weather mode: no theme classes, no
   // per-mode colours. Only labels, values and mode-specific sections differ.
@@ -416,9 +532,15 @@ function applySettings(settings) {
     input.checked = input.value === weather;
   syncWeatherTabindex();
   // The mode is named once per section; shared rows drop it.
-  controls['fall-label'].textContent = weather === 'rain' ? 'Rainfall' :
-    weather === 'autumn' ? 'Falling leaves' : 'Falling snow';
+  const fallLabels = { rain: 'Rainfall', autumn: 'Falling leaves', fireflies: 'Fireflies',
+    sakura: 'Falling petals', starfall: 'Shooting stars' };
+  controls['fall-label'].textContent = fallLabels[weather] ?? 'Falling snow';
   controls['speed-label'].textContent = 'Speed';
+  // Fireflies / sakura / starfall never settle, so the accumulation
+  // toggles are hidden outright rather than shown doing nothing.
+  const accumulates = ACCUMULATING_WEATHERS.includes(weather);
+  if (controls['taskbar-option']) controls['taskbar-option'].hidden = !accumulates;
+  if (controls['icon-weather-option']) controls['icon-weather-option'].hidden = !accumulates;
   // Mode-irrelevant sections are hidden outright, never just disabled:
   // Snow day + Decorations in Snow only, Autumn day in Autumn only, and
   // nothing borrowed in Rain (its engine supports no actions). Shared
@@ -443,6 +565,20 @@ function applySettings(settings) {
   // Re-derive the palette swatch from the (possibly custom) select value so a
   // programmatic reload can never leave it stale against #lights.
   syncSwatch();
+  // v1.1 sections: wallpaper gallery / folder themes reflect persisted
+  // choices, ambient radios reflect the mode, preset rows show pressed
+  // state. Ambient sync never starts audio (no user gesture yet).
+  currentV11Settings = settings;
+  try {
+    wallpaperPanel?.sync(settings);
+    folderPanel?.sync(settings);
+    const ambientMode = isValidAmbientMode(settings.ambientSound) ? settings.ambientSound : 'off';
+    for (const radio of document.querySelectorAll('input[name=ambient]'))
+      radio.checked = radio.value === ambientMode;
+    if (ambientMode !== ambient.getDesiredMode()) ambient.setMode(ambientMode);
+    for (const button of document.querySelectorAll('[data-preset]'))
+      button.setAttribute('aria-pressed', String(settings.stylePreset === button.dataset.preset));
+  } catch { /* a v1.1 section must never break the core panel */ }
 }
 function callIpc(task, onError) {
   const fail = error => {
@@ -456,11 +592,18 @@ function callIpc(task, onError) {
 }
 const resyncSettings = () =>
   Promise.resolve().then(() => wintermas.settings?.()).then(applySettings);
-const update = patch => callIpc(() => wintermas.update(patch), resyncSettings);
+// Manual changes to preset-owned keys clear the active preset (its
+// aria-pressed state must not keep claiming a look that no longer
+// matches); preset applications and confirmed wallpaper applies are
+// exempt — see withManualPresetClear in styles-presets.js.
+const update = patch => callIpc(() => wintermas.update(withManualPresetClear(patch)), resyncSettings);
 // pinWidget is fire-and-forget: the preload uses send() and returns undefined, so guard the call itself.
 const pinWidget = pinned => Promise.resolve().then(() => wintermas.pinWidget?.(pinned)).catch(() => {});
 async function hideFlyout() {
   if (transitioning) return;
+  // Ambient sound belongs to the visible panel: going away mutes it
+  // (the desired mode is remembered and resumes on the next show).
+  try { ambient.suspend?.(); } catch { /* audio is best-effort */ }
   try {
     transitioning = true;
     if (motion.matches) await wintermas.hideWidget();
@@ -573,6 +716,17 @@ controls['reset-values'].addEventListener('click', async () => {
     [SPEED_KEY_BY_WEATHER[weather]]: 100,
     [SIZE_BY_WEATHER[weather].key]: SIZE_BY_WEATHER[weather].fallback,
   });
+  // The visible reset row also clears the overlay itself: in Snow this
+  // dispatches the same 'reset' action as the hidden snow-day button
+  // (accumulated piles, falling powder and every snowball — made,
+  // gathered, rolled, stacked or plough-carried — see snow-reset.js);
+  // in Autumn the overlay's reset clears settled/falling leaves. The
+  // settings patch above is retained either way. Other modes have no
+  // accumulation to clear, and main rejects the action there anyway.
+  if (weather === 'snow' || weather === 'autumn') {
+    try { await wintermas.action?.('reset'); }
+    catch (error) { report(error); }
+  }
   // The settings broadcast repaints every slider and label; this transient
   // text-only label is the only extra feedback.
   if (label) label.textContent = 'Reset';
@@ -606,6 +760,129 @@ controls['light-color'].addEventListener('change', () => {
   option.selected = true;
   syncSwatch();
 });
+/* ---- v1.1: presets, wallpaper, folder themes, ambient ---- */
+// Preset rows are generated from the single definitions in
+// styles-presets.js. Ids only (data-preset), never data-action, so the
+// 9-button overlay smoke count is untouched.
+{
+  const presetBox = id('style-presets');
+  if (presetBox) {
+    for (const preset of STYLE_PRESETS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.preset = preset.id;
+      button.setAttribute('aria-pressed', 'false');
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('viewBox', '0 0 16 16');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = preset.icon
+        ?? '<rect x="2.5" y="4" width="11" height="8" rx="1"/><circle cx="8" cy="8" r="2"/>';
+      const text = document.createElement('span');
+      text.className = 'preset-text';
+      const name = document.createElement('span');
+      name.className = 'preset-name';
+      name.textContent = preset.name;
+      const desc = document.createElement('span');
+      desc.className = 'preset-desc';
+      desc.textContent = preset.description;
+      text.append(name, desc);
+      button.append(icon, text);
+      button.addEventListener('click', async () => {
+        const patch = presetSettingsPatch(preset.id);
+        if (!patch) return;
+        // A preset click is a user gesture: start/unlock its ambient
+        // sound synchronously, before any await can lose the gesture
+        // context the AudioContext needs.
+        try { ambient.setMode(preset.ambientSound, { fromUser: true }); } catch { /* audio is best-effort */ }
+        await update(patch);
+        await wallpaperPanel?.applyNow({
+          scene: preset.wallpaperScene, tod: preset.wallpaperTod,
+        });
+      });
+      presetBox.append(button);
+    }
+  }
+}
+wallpaperPanel = initWallpaperPanel({ api: wintermas, update, report });
+folderPanel = initFolderThemesPanel({ api: wintermas, update, report, pinWidget });
+for (const radio of document.querySelectorAll('input[name=ambient]')) {
+  radio.addEventListener('change', () => {
+    if (!radio.checked) return;
+    ambient.setMode(radio.value, { fromUser: true });
+    update({ ambientSound: radio.value });
+  });
+}
+// A restored ambient preference (desired mode remembered at load, no
+// gesture yet) starts on the first real interaction with the panel.
+// Ambient radios themselves are skipped: their change handler starts
+// the newly picked mode, and unlocking on pointerdown would briefly
+// start the previous one. unlock() never restarts a playing mode.
+function unlockAmbientFromGesture(event) {
+  if (event.target?.closest?.('input[name="ambient"]')) return;
+  try { ambient.unlock?.(); } catch { /* audio is best-effort */ }
+}
+document.addEventListener('pointerdown', unlockAmbientFromGesture);
+document.addEventListener('keydown', unlockAmbientFromGesture);
+// Mute when the panel/document goes away; resume (only if the user has
+// interacted and a mode is desired) when it comes back.
+document.addEventListener('visibilitychange', () => {
+  try {
+    if (document.hidden) ambient.suspend?.();
+    else ambient.resume?.();
+  } catch { /* audio is best-effort */ }
+});
+try {
+  wintermas.onPanelVisibility?.(visible => {
+    try {
+      if (visible) {
+        ambient.resume?.();
+        // Wake-ish check: reopening the panel re-evaluates the dynamic
+        // wallpaper immediately instead of waiting for the next tick.
+        void wallpaperPanel?.checkAuto?.();
+      } else ambient.suspend?.();
+    } catch { /* audio is best-effort */ }
+  });
+} catch { /* older preload without panel visibility */ }
+
+/* ---- Discoverability: nav chips, disclosures, scroll hint ---- */
+// The v1.1 groups live below the core rows; these chips (right under
+// the primary group) expand their disclosure and scroll it into view,
+// then re-ask main for the flyout height that disclosure now needs.
+for (const chip of document.querySelectorAll('[data-goto]')) {
+  chip.addEventListener('click', () => {
+    const target = document.getElementById(chip.dataset.goto);
+    if (!target) return;
+    if (target.tagName === 'DETAILS') target.open = true;
+    target.scrollIntoView({ behavior: motion.matches ? 'auto' : 'smooth', block: 'start' });
+    if (!menu.hidden) {
+      callIpc(() => wintermas.widget(true, panelContentHeight()));
+      requestAnimationFrame(updateScrollHint);
+    }
+  });
+}
+// Opening/closing any v1.1 disclosure resizes the flyout to fit.
+for (const section of document.querySelectorAll('details.v11-section')) {
+  section.addEventListener('toggle', () => {
+    if (!menu.hidden) callIpc(() => wintermas.widget(true, panelContentHeight()));
+    requestAnimationFrame(updateScrollHint);
+  });
+}
+/* Scroll affordance: a pill at the flyout's bottom edge while content
+   remains below the menu's fold; clicking it scrolls one screenful. */
+const scrollHint = document.getElementById('scroll-hint');
+function updateScrollHint() {
+  if (!scrollHint || menu.hidden) {
+    if (scrollHint) scrollHint.hidden = true;
+    return;
+  }
+  const remaining = menu.scrollHeight - menu.scrollTop - menu.clientHeight;
+  scrollHint.hidden = remaining <= 4;
+}
+menu.addEventListener('scroll', () => updateScrollHint(), { passive: true });
+scrollHint?.addEventListener('click', () => {
+  menu.scrollBy({ top: menu.clientHeight * .85, behavior: motion.matches ? 'auto' : 'smooth' });
+});
+requestAnimationFrame(updateScrollHint);
 callIpc(() => wintermas.onSettings(applySettings));
 callIpc(() => wintermas.settings().then(applySettings));
 for (const input of weatherInputs) {

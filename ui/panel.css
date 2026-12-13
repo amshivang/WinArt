@@ -228,17 +228,23 @@ h2 {
 .switch input:checked:disabled { background: rgba(217, 164, 65, .35); border-color: rgba(217, 164, 65, .35); }
 .switch input:checked:disabled::after { background: #e8e8e8; }
 
-/* Weather pivot: left-aligned text tabs over one hairline; each underline
-   hugs its own word and scales in only on the checked tab. */
+/* Weather pivot: left-aligned text tabs over one hairline in a 3x2
+   grid; each underline spans its own tab cell and scales in only on
+   the checked tab. */
 .weather {
-  display: flex;
-  gap: 20px;
+  /* Tidy 3x2 grid at flyout widths: the six weather tabs always land
+     in two even rows of three instead of an uneven natural wrap
+     (3+2+1, 4+2...). The three ambient tabs reuse this and simply
+     occupy the first row. */
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 12px;
   margin-bottom: 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 .weather-option {
   position: relative;
-  flex: none;
+  min-width: 0;
   display: flex;
   align-items: center;
   min-height: 28px;
@@ -549,6 +555,9 @@ fieldset:not(:disabled) .decor summary:hover { background: var(--bg-hover); }
 }
 .palette select:hover { background: #2b332e; }
 .palette select:disabled { cursor: default; color: var(--ink-muted); border-color: var(--border-subtle); background: var(--bg-inset); }
+/* A disabled select's chevron must dim with the control, not stay at
+   the enabled ink-muted strength (that read as still clickable). */
+.select:has(select:disabled)::after { border-color: rgba(168, 169, 159, .4); opacity: .55; }
 .palette option { background: var(--bg-surface); color: var(--ink-primary); }
 .swatch {
   position: absolute;
@@ -585,6 +594,245 @@ fieldset:not(:disabled) .decor summary:hover { background: var(--bg-hover); }
 .palette input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 2px; }
 .decor .actions { margin-top: 4px; }
 
+/* v1.1 sections: same pine-graphite material, hairlines between groups,
+   brass only for the selected option (checked radio ring / preset).
+   These live after #options and stay usable while effects are off. */
+.v11-section {
+  min-width: 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+/* v1.1 disclosures share the Exclude/Decorations summary anatomy, but
+   read as section heads (12px semibold secondary) — the rows inside are
+   the controls. The chevron at the right says "more lives here". */
+.v11-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.v11-section > summary::-webkit-details-marker { display: none; }
+.v11-section > summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid var(--ink-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.v11-section[open] > summary { color: var(--ink-primary); }
+.v11-section[open] > summary::after { transform: rotate(45deg); }
+.v11-section > summary:hover { background: var(--bg-hover); color: var(--ink-primary); }
+
+/* Shortcut chips under the primary group (panel.js expands + scrolls). */
+.v11-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.v11-nav button {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.v11-nav button:hover { background: #2b332e; border-color: var(--border-strong); color: var(--ink-primary); }
+.v11-nav button { white-space: nowrap; }
+/* At flyout widths the four natural-width chips wrap 3+1, stranding the
+   last chip alone on its row. At/below 400px (the default 342px flyout
+   included) lay them out as a balanced 2x2 grid so no chip orphans;
+   wider user-resized panels keep the single natural row. */
+@media (max-width: 400px) {
+  .v11-nav { display: grid; grid-template-columns: 1fr 1fr; }
+  .v11-nav button { min-width: 0; text-align: center; }
+}
+
+/* Bottom-of-flyout scroll affordance (panel.js shows/hides it). It is
+   IN FLOW (a flex-none row under <main>), not an overlay pinned over
+   the content: an absolutely-positioned pill sat on top of whatever
+   row — typically a disclosure summary — was at the fold, covering
+   its text. In flow it takes its own ~34px row and <main> shrinks to
+   suit, so it can never cover a summary or a chevron. */
+#scroll-hint {
+  flex: none;
+  align-self: center;
+  margin: 0 0 8px;
+  min-height: 26px;
+  padding: 3px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: rgba(23, 28, 25, .92);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+#scroll-hint:hover { color: var(--ink-primary); border-color: var(--border-strong); }
+#scroll-hint[hidden] { display: none !important; }
+.preset-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.preset-name { font-size: 13px; color: var(--ink-primary); }
+.preset-desc { font-size: 12px; color: var(--ink-muted); white-space: normal; }
+.actions button[aria-pressed="true"] .preset-name { font-weight: 600; }
+.actions button[aria-pressed="true"] { background: var(--bg-active); }
+
+.wallpaper-gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.wallpaper-option {
+  position: relative;
+  display: block;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-inset);
+  cursor: pointer;
+}
+.wallpaper-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.wallpaper-option canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 2px; }
+.wallpaper-option > span { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-secondary); }
+.wallpaper-option:has(input:checked) { border-color: var(--accent); }
+.wallpaper-option:has(input:checked) > span { color: var(--ink-primary); font-weight: 600; }
+.wallpaper-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.wallpaper-option:hover { background: var(--bg-hover); }
+
+.v11-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+/* Chevron at the select's right edge, matching the palette select. */
+.v11-field::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+  border: solid var(--ink-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.v11-field:has(select:disabled) { color: var(--ink-muted); }
+/* Dim the chevron with its disabled select (e.g. the time-of-day
+   select while "Change with time of day" is on). */
+.v11-field:has(select:disabled)::after { border-color: rgba(168, 169, 159, .4); opacity: .55; }
+.v11-field select {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  max-width: 168px;
+  height: 32px;
+  padding: 0 24px 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+.v11-field select:hover:not(:disabled) { background: #2b332e; }
+.v11-field select:disabled { cursor: default; color: var(--ink-muted); border-color: var(--border-subtle); background: var(--bg-inset); }
+.v11-field select option { background: var(--bg-surface); color: var(--ink-primary); }
+
+.v11-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.v11-btn {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13px;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+.v11-btn:not(:disabled):hover { background: #2b332e; border-color: var(--border-strong); }
+.v11-btn:not(:disabled):active { background: var(--bg-active); }
+.v11-btn:disabled { cursor: default; color: var(--ink-muted); }
+.v11-status {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.v11-status:empty { display: none; }
+
+.folder-themes { display: flex; flex-wrap: wrap; gap: 8px; }
+.folder-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 7px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-inset);
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+.folder-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.folder-option canvas { display: block; width: 40px; height: 40px; }
+.folder-option:has(input:checked) { border-color: var(--accent); color: var(--ink-primary); font-weight: 600; }
+.folder-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.folder-option:hover { background: var(--bg-hover); }
+
+.v11-tabs { margin-top: 10px; }
+.weather-option input[name="ambient"]:focus-visible { outline: none; }
+.weather-option:has(input[name="ambient"]:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+
 /* Status line: no footer bar. #message is an overlay pill that exists
    only while panel.js report() has put text in it; empty, it is not
    rendered and takes no space. Closing is blur/Esc (main.js/panel.js),
@@ -607,6 +855,9 @@ fieldset:not(:disabled) .decor summary:hover { background: var(--bg-hover); }
   pointer-events: none;
 }
 #message:empty { display: none; }
+/* While the in-flow scroll pill occupies the bottom row, lift the
+   transient message pill above it instead of covering it. */
+body:has(#scroll-hint:not([hidden])) #message { bottom: 48px; }
 
 /* Resize handles: invisible hit areas on the shell edges (native Windows
    behaviour); the south-east handle is focusable for keyboard resizing. */
@@ -661,6 +912,9 @@ fieldset:not(:disabled) .decor summary:hover { background: var(--bg-hover); }
   .slider input::-webkit-slider-thumb { background: CanvasText; box-shadow: none; }
   .slider input::-moz-range-thumb { background: CanvasText; box-shadow: none; }
   .weather-option::after { background: Highlight; }
+  .wallpaper-option:has(input:checked), .folder-option:has(input:checked) { border-color: Highlight; }
+  .v11-btn, .v11-field select, .wallpaper-option, .folder-option { border-color: CanvasText; background: Canvas; color: CanvasText; }
+  .v11-nav button, #scroll-hint { border-color: CanvasText; background: Canvas; color: CanvasText; }
   #message { background: Canvas; border-color: CanvasText; color: CanvasText; }
 }
 @media (prefers-reduced-motion: reduce) {

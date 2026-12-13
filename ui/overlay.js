@@ -8,6 +8,10 @@ import { createSnowRenderer } from './snow-renderer.js';
 import { makeRope, brushRope, stepRope } from './garland-physics.js';
 import { createRain } from './rain.js';
 import { createAutumn } from './autumn.js';
+import { createFireflies } from './fireflies.js';
+import { createSakura } from './sakura.js';
+import { createStarfall } from './starfall.js';
+import { clearSnowAccumulation } from './snow-reset.js';
 import { createFramePacer } from './frame-pacing.js';
 import { createPerfMonitor } from './perf-monitor.js';
 import { clipPrecipitation } from './precipitation-mask.js';
@@ -86,12 +90,18 @@ function setFullscreenBottom(value) {
   fullscreenBottom = value;
   rain.setBottomHidden?.(value);
   autumn.setBottomHidden?.(value);
+  fireflies.setBottomHidden?.(value);
+  sakura.setBottomHidden?.(value);
+  starfall.setBottomHidden?.(value);
   sceneDirty = true;
 }
 
 // ---- v0.2: smooth pacing, dirty redraws, rain weather, diagnostics ----
 const rain = createRain(document.querySelector('#rain'));
 const autumn = createAutumn();
+const fireflies = createFireflies();
+const sakura = createSakura();
+const starfall = createStarfall();
 let sceneDirty = false;
 const diagnostics = entry => window.wintermas?.log?.(entry);
 const pacer = createFramePacer(frame, {
@@ -100,6 +110,7 @@ const pacer = createFramePacer(frame, {
 const perf = createPerfMonitor(diagnostics, () => ({
   pacing: pacer.mode, refreshMs: +pacer.refreshMs.toFixed(2),
   snow: document.documentElement.dataset.snowBackend, rain: rain.stats(),
+  fireflies: fireflies.stats(), sakura: sakura.stats(), starfall: starfall.stats(),
   weather: settings.weather ?? 'snow', flakes: particles.length, piles: piles.size,
   icons: desktopIcons.length, iconBanks: iconPiles.size,
   windows: rectangles.length, width, height, dpr: devicePixelRatio,
@@ -126,10 +137,23 @@ function applyWeather(before, next) {
   // must not remain in Rain; old drops and wet window edges must not remain in Snow.
   rain.clear();
   autumn.clear();
+  fireflies.clear();
+  sakura.clear();
+  starfall.clear();
   particles = [];
   accents = [];
   balls = [];
   gifts = [];
+  // Decorations are Snow-only: leaving Snow clears placed garlands and
+  // trees (and any in-progress placement), so a tree hung in Snow can
+  // never leak into Rain/Fireflies/Sakura/Starfall (Autumn already hid
+  // them). Returning to Snow starts with a clean wall.
+  if ((next.weather ?? 'snow') !== 'snow') {
+    garlands.length = 0;
+    trees.length = 0;
+    cancelPlacement();
+    heldTree = undefined;
+  }
   santaPendingSnowmen.clear();
   nextSantaVisitAt = 0;
   grabbed = undefined;
@@ -153,6 +177,9 @@ function applyWeather(before, next) {
 function updateWeather(dt) {
   rain.update(dt, settings, rectangles, settings.iconsRain ? desktopIcons : []);
   rain.draw(rectangles, settings.taskbar);
+  fireflies.update(dt, settings);
+  sakura.update(dt, settings);
+  starfall.update(dt, settings);
 }
 
 function resize() {
@@ -171,6 +198,9 @@ function resize() {
   snowRenderer?.resize(width, height, particleScale);
   rain.resize(width, height, particleScale);
   autumn.resize(width, height);
+  fireflies.resize(width, height);
+  sakura.resize(width, height);
+  starfall.resize(width, height);
   iconPiles.clear();
   iconDrag.reset();
   bottomMasks = bottomExclusionMasks(rectangles,settings.bottomEdgeExcludeApps,height);
@@ -412,6 +442,12 @@ function configure(next) {
     particles = [];
     fraction = 0;
     snowReady = false;
+    // Toggling falling off must not freeze the new modes mid-air:
+    // airborne motes/petals/stars are cleared outright (their engines
+    // also clear on a paused update — see fireflies/sakura/starfall).
+    fireflies.clear();
+    sakura.clear();
+    starfall.clear();
   }
   const diameterChanged = snowDiameter(settings.snowDiameter) !== snowDiameter(next.snowDiameter);
   settings = next;
@@ -433,6 +469,9 @@ function configure(next) {
     clearTimeout(frameRequest);
     pacer.cancel();
     rain.clear();
+    fireflies.clear();
+    sakura.clear();
+    starfall.clear();
     cancelPlacement();
     grabbed = heldTree = undefined;
     ctx.clearRect(0, 0, width, height);
@@ -501,7 +540,9 @@ function updateParticles(dt) {
     return;
   }
   const budget = snowRenderer ? 950 : 360;
-  if (!settings.paused && settings.intensity > 0 && settings.weather !== 'rain') {
+  // Snowflakes spawn only in Snow mode; Rain/Fireflies/Sakura/Starfall
+  // must never inherit falling snow from a previous mode.
+  if (!settings.paused && settings.intensity > 0 && settings.weather === 'snow') {
     if (!snowReady) {
       snowReady = true;
       const count = Math.min(Math.floor(budget * .65), Math.round(width * height / 3200 * settings.intensity / 100));
@@ -675,6 +716,10 @@ function cancelPlacement() {
 }
 
 function updatePointer(next, elapsed) {
+  // Decorations (garland/tree placement, held trees, gifts) and
+  // snowballs are Snow-only interactions; never let a pointer in
+  // another mode grab or place decor that is not painted there.
+  if (settings.weather !== 'snow') return;
   const clicked = next.pressed && !mouse.pressed;
   if (placement) {
     if (performance.now() > placement.deadline) {
@@ -918,7 +963,7 @@ function launchSantaVisit(snowmanXs) {
 
 function dispatchQueuedSantaVisit() {
   if (!nextSantaVisitAt || performance.now() < nextSantaVisitAt ||
-      settings.weather === 'rain' || settings.paused || !settings.enabled ||
+      settings.weather !== 'snow' || settings.paused || !settings.enabled ||
       accents.some(p => p.kind === 'santa')) return;
   const people = [...santaPendingSnowmen].filter(root =>
     balls.includes(root) && !root.broken && stackMembers(root).length >= 3);
@@ -946,7 +991,7 @@ function updateAutumnPlough(dt) {
 }
 
 function startPlough() {
-  if (plough || settings.weather === 'rain') return;
+  if (plough || !['snow', 'autumn'].includes(settings.weather)) return;
   plough = { x: width + 70, load: 0, carried: [], carriedGifts: [], carriedTrees: [] };
   lastPloughAt = performance.now();
 }
@@ -1071,7 +1116,7 @@ function updateSnowProps(dt, byId) {
       }
       plough = undefined;
     }
-  } else if (settings.weather !== 'rain' && settings.enabled && !settings.paused &&
+  } else if (settings.weather === 'snow' && settings.enabled && !settings.paused &&
       settings.taskbar && !fullscreenBottom && performance.now() >= nextAutoPloughCheck) {
     nextAutoPloughCheck = performance.now() + 1600;
     if (performance.now() - lastPloughAt > 32_000 &&
@@ -1346,11 +1391,15 @@ function frame(timestamp) {
   // once the fullscreen window stops changing.
   evaluateFullscreen(now);
   const interval = 1000 / 60;
-  if (settings.paused && !autumn.active() && !particles.length && !accents.length && !balls.length && !gifts.length &&
+  if (settings.paused && !autumn.active() && !fireflies.active() && !sakura.active() && !starfall.active() &&
+      !particles.length && !accents.length && !balls.length && !gifts.length &&
       !placement && !plough && !garlands.length && !trees.length && !piles.size &&
       !iconPiles.size && !ground.profile.some(Boolean) && !rain.active()) {
     // Clear the last animation frame once, then avoid sending empty frames to DWM.
-    if (previous !== undefined || !document.documentElement.dataset.rendered) {
+    // sceneDirty (set by a snow reset while paused) also forces the clear:
+    // otherwise the last painted piles/snowballs would freeze on screen.
+    if (previous !== undefined || sceneDirty || !document.documentElement.dataset.rendered) {
+      sceneDirty = false;
       ctx.clearRect(0, 0, width, height);
       snowRenderer?.draw([], rectangles, settings.taskbar);
       sceneVisible = false;
@@ -1372,13 +1421,14 @@ function frame(timestamp) {
   updateWeather(dt);
   const sceneNeeded = !snowRenderer && particles.length || accents.length || balls.length ||
     gifts.length || placement || plough || garlands.length || trees.length || piles.size ||
-    iconPiles.size || ground.profile.some(Boolean) || rain.needsScene() || autumn.active();
+    iconPiles.size || ground.profile.some(Boolean) || rain.needsScene() || autumn.active() ||
+    fireflies.active() || sakura.active() || starfall.active();
   const fastScene = !snowRenderer && particles.length || grabbed || heldTree || plough ||
     accents.length || balls.some(ball => !ball.support || Math.abs(ball.vx) > 1) ||
     gifts.some(gift => !gift.support) || garlands.some(garland => garland.rope.active > 0) ||
     trees.some(tree => tree.falling || Math.abs(tree.tilt ?? 0) > .003 ||
       Math.abs(tree.velocity ?? 0) > .02) ||
-    rain.fast() || autumn.fast();
+    rain.fast() || autumn.fast() || fireflies.fast() || sakura.fast() || starfall.fast();
   if (sceneNeeded && (fastScene || sceneDirty || previousScene === undefined ||
       now - previousScene >= staticSceneInterval())) {
     const sceneDt = Math.min(.08, (now - (previousScene ?? now)) / 1000);
@@ -1423,12 +1473,18 @@ function drawScene(now, dt) {
   }
   if (settings.weather === 'autumn') autumn.paint(ctx, now, bottomMasks);
   rain.paint(ctx, rectangles);
+  fireflies.paint(ctx, rectangles);
+  sakura.paint(ctx, rectangles);
+  starfall.paint(ctx, rectangles);
   for (const p of accents) if (p.kind !== 'chunk' && p.kind !== 'santa') paintParticle(p, now);
   // Snowballs, Christmas trees and decorations remain behind ALL apps.
   ctx.save();
   clipPrecipitation(ctx, rectangles, width, height);
   paintSnowProps(now);
-  if (settings.weather !== 'autumn') paintDecor(now, dt);
+  // Garland/tree/gift art paints only in Snow mode (it is also cleared
+  // on switching away — see applyWeather), so decor can never leak
+  // into Rain/Fireflies/Sakura/Starfall or Autumn.
+  if (settings.weather === 'snow') paintDecor(now, dt);
   ctx.restore();
   // TASKBAR actors need a separate layer. The former shared window mask
   // erased the plough/sleigh whenever an ordinary app occupied the work
@@ -1443,8 +1499,13 @@ function drawScene(now, dt) {
 wintermas.onDesktop(desktop);
 wintermas.onSettings(configure);
 wintermas.onAction(action => {
-  if (settings.weather === 'rain' && ['clear', 'snowball', 'santa', 'reset', 'gather'].includes(action)) return;
+  if (['rain', 'fireflies', 'sakura', 'starfall'].includes(settings.weather) &&
+      ['clear', 'snowball', 'santa', 'reset', 'gather'].includes(action)) return;
   if (action?.placement === 'garland' || action?.placement === 'tree') {
+    // Defence in depth (the panel hides Decorations outside Snow and
+    // main forwards garland/tree only from the panel): a placement
+    // requested in any other mode is ignored, never painted.
+    if (settings.weather !== 'snow') return;
     placement = { kind: action.placement, color: action.color, deadline: performance.now() + 25000 };
     return;
   }
@@ -1456,25 +1517,29 @@ wintermas.onAction(action => {
       gifts = [];
     }
   } else if (action === 'reset') {
-    piles.clear();
-    pendingFullscreenSnow.length = 0;
-    iconPiles.clear();
+    // Pure helper clears accumulation AND every snowball (made, gathered,
+    // rolled, stacked, grabbed, or plough-carried) — see snow-reset.js.
+    const cleared = clearSnowAccumulation({
+      piles, ground, iconPiles, pendingFullscreenSnow, movingWindowHoldUntil,
+      balls, grabbed, plough, santaPendingSnowmen,
+      particles, accents, gifts, fraction, nextSantaVisitAt,
+    });
+    particles = cleared.particles;
+    accents = cleared.accents;
+    balls = cleared.balls;
+    gifts = cleared.gifts;
+    grabbed = cleared.grabbed;
+    plough = cleared.plough;
+    fraction = cleared.fraction;
+    nextSantaVisitAt = cleared.nextSantaVisitAt;
     iconDrag.reset();
     movingWindowDrag = undefined;
-    movingWindowHoldUntil.clear();
-    ground.profile.fill(0);
-    ground.raster = undefined;
-    particles = [];
-    accents = [];
-    balls = [];
-    gifts = [];
-    santaPendingSnowmen.clear();
-    nextSantaVisitAt = 0;
-    grabbed = undefined;
-    plough = undefined;
-    fraction = 0;
     autumn.clear();
     cancelPlacement();
+    capturePointer(false);
+    // Force a redraw/clear next frame, including while paused (the
+    // paused path checks sceneDirty before deciding to clear).
+    sceneDirty = true;
   } else if (action === 'clear') {
     startPlough();
   } else if (action === 'santa') {

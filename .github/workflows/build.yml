@@ -34,12 +34,12 @@ jobs:
           $installer = "dist/setup/WinArt.exe"
           if (-not (Test-Path $installer)) { throw "Installer not found: $installer" }
           Start-Process $installer -ArgumentList "/S" -Wait
-          $app = "$env:LOCALAPPDATA\Programs\Wintermas\Wintermas.exe"
+          $app = "$env:LOCALAPPDATA\Programs\WinArt\WinArt.exe"
           if (-not (Test-Path $app)) { throw "Installed app not found: $app" }
-          $env:WINTERMAS_SMOKE_RESULT = "$PWD\smoke-result.json"
+          $env:WINART_SMOKE_RESULT = "$PWD\smoke-result.json"
           $proc = Start-Process $app -ArgumentList "--smoke-test" -PassThru
           if (-not $proc.WaitForExit(60000)) { $proc.Kill(); throw "Smoke test timed out" }
-          if (Test-Path $env:WINTERMAS_SMOKE_RESULT) { Get-Content $env:WINTERMAS_SMOKE_RESULT }
+          if (Test-Path $env:WINART_SMOKE_RESULT) { Get-Content $env:WINART_SMOKE_RESULT }
           if ($proc.ExitCode -ne 0) { throw "Smoke test failed with exit code $($proc.ExitCode)" }
           Write-Host "Smoke test passed"
 

@@ -1,7 +1,9 @@
-// Diagnostic log for Winter Desktop Effects (main process).
-// Writes one line per event to %APPDATA%\Wintermas\logs\wintermas.log so problems on a user's PC
-// (GPU fallbacks, renderer crashes, stalled frames, conflicts with other overlay apps) can be traced.
-// The file rotates at 2 MiB to wintermas.old.log. Logging never throws into the app.
+// Diagnostic log for WinArt (main process).
+// Writes one line per event to %APPDATA%\Wintermas\logs\winart.log (the legacy
+// data folder is kept so preferences survive the rename) so problems on a
+// user's PC (GPU fallbacks, renderer crashes, stalled frames, conflicts with
+// other overlay apps) can be traced. The file rotates at 2 MiB to
+// winart.old.log. Logging never throws into the app.
 import { appendFile, mkdir, rename, stat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import os from 'node:os';
@@ -99,11 +101,11 @@ export function createDiagnostics(app) {
     try {
       const folder = join(app.getPath('userData'), 'logs');
       await mkdir(folder, { recursive: true });
-      file = join(folder, 'wintermas.log');
+      file = join(folder, 'winart.log');
       bytes = await stat(file).then(info => info.size, () => 0);
       if (bytes > MAX_BYTES) await rotate();
       ready = true;
-      append(`\n${new Date().toISOString()} [INFO] app: ===== Winter Desktop Effects session =====\n`);
+      append(`\n${new Date().toISOString()} [INFO] app: ===== WinArt session =====\n`);
       for (const line of pending.splice(0)) append(line);
       write('info', 'app', 'started', {
         version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
@@ -123,6 +125,6 @@ export function createDiagnostics(app) {
     start,
     write,
     watch,
-    get file() { return file ?? join(app.getPath('userData'), 'logs', 'wintermas.log'); },
+    get file() { return file ?? join(app.getPath('userData'), 'logs', 'winart.log'); },
   };
 }
